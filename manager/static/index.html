@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Colab Local AI · Painel</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <div class="max-w-6xl mx-auto px-4 py-6 space-y-6">
+    <!-- Header -->
+    <header class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight text-white">Colab Local AI · Manager</h1>
+        <p class="text-sm text-slate-400">Gerencie GPUs do Google Colab, presets YAML, auto-stop e keep-alive.</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="last-sync" class="text-xs text-slate-500"></span>
+        <button onclick="refreshAll(true)" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm font-medium border border-slate-700 transition">
+          Atualizar Colab
+        </button>
+      </div>
+    </header>
+
+    <!-- Toast -->
+    <div id="toast" class="hidden rounded-lg px-4 py-3 text-sm font-medium border"></div>
+
+    <!-- KPI Cards -->
+    <section class="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs uppercase tracking-wider text-slate-400">Saldo Atual</div>
+        <div id="kpi-balance" class="text-2xl font-bold text-emerald-400 mt-1">--</div>
+        <div class="text-xs text-slate-500 mt-0.5">compute units</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs uppercase tracking-wider text-slate-400">Consumo Atual</div>
+        <div id="kpi-rate" class="text-2xl font-bold text-amber-400 mt-1">--</div>
+        <div class="text-xs text-slate-500 mt-0.5">units / hora</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs uppercase tracking-wider text-slate-400">Sessões Ativas</div>
+        <div id="kpi-active" class="text-2xl font-bold text-sky-400 mt-1">--</div>
+        <div class="text-xs text-slate-500 mt-0.5">no Colab</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs uppercase tracking-wider text-slate-400">Gasto Estimado (Histórico)</div>
+        <div id="kpi-history-units" class="text-2xl font-bold text-purple-400 mt-1">--</div>
+        <div class="text-xs text-slate-500 mt-0.5">compute units</div>
+      </div>
+    </section>
+
+    <!-- Active Sessions -->
+    <section class="space-y-3">
+      <h2 class="text-lg font-semibold text-white">Sessões Ativas</h2>
+      <div id="active-sessions" class="space-y-3">
+        <div class="text-sm text-slate-500 bg-slate-900/50 border border-slate-800 rounded-xl p-4">Carregando...</div>
+      </div>
+    </section>
+
+    <!-- Presets -->
+    <section class="space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-semibold text-white">Presets Disponíveis</h2>
+        <button onclick="toggleEditor()" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300">
+          Editar presets.yaml
+        </button>
+      </div>
+      <div id="presets-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+
+      <!-- YAML Editor -->
+      <div id="yaml-editor-box" class="hidden bg-slate-900 border border-slate-700 rounded-xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="text-sm font-medium text-slate-200">Editor de <code>presets.yaml</code></span>
+          <div class="flex gap-2">
+            <button onclick="saveYaml()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">
+              Salvar YAML
+            </button>
+            <button onclick="toggleEditor()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">
+              Fechar
+            </button>
+          </div>
+        </div>
+        <textarea id="yaml-textarea" rows="18" spellcheck="false"
+          class="w-full bg-slate-950 text-slate-200 font-mono text-xs p-3 rounded-lg border border-slate-800 focus:outline-none focus:border-sky-500"></textarea>
+      </div>
+    </section>
+
+    <!-- History -->
+    <section class="space-y-3">
+      <h2 class="text-lg font-semibold text-white">Histórico de Sessões</h2>
+      <div class="overflow-x-auto bg-slate-900 border border-slate-800 rounded-xl">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-800/60 text-slate-400 uppercase">
+            <tr>
+              <th class="px-4 py-2.5">Sessão</th>
+              <th class="px-4 py-2.5">Preset</th>
+              <th class="px-4 py-2.5">GPU</th>
+              <th class="px-4 py-2.5">Duração</th>
+              <th class="px-4 py-2.5">Taxa/hr</th>
+              <th class="px-4 py-2.5">Est. Units</th>
+              <th class="px-4 py-2.5">Motivo</th>
+            </tr>
+          </thead>
+          <tbody id="history-body" class="divide-y divide-slate-800 text-slate-300"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    function fmtDuration(sec) {
+      if (sec == null) return '--';
+      sec = Math.max(0, Math.floor(sec));
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      if (h > 0) return `${h}h ${m}m`;
+      if (m > 0) return `${m}m ${s}s`;
+      return `${s}s`;
+    }
+
+    function showToast(msg, isError = false) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.className = isError
+        ? 'rounded-lg px-4 py-3 text-sm font-medium border bg-rose-950/70 border-rose-700 text-rose-200'
+        : 'rounded-lg px-4 py-3 text-sm font-medium border bg-emerald-950/70 border-emerald-700 text-emerald-200';
+      el.classList.remove('hidden');
+      setTimeout(() => el.classList.add('hidden'), 5000);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;');
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, {
+        headers: { 'Content-Type': 'application/json' },
+        ...opts,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      return data;
+    }
+
+    async function refreshOverview(forceRefresh = false) {
+      const data = await api(`/api/overview?refresh=${forceRefresh ? 'true' : 'false'}`);
+      const u = data.usage || {};
+      document.getElementById('kpi-balance').textContent = u.balance != null ? u.balance.toFixed(2) : '--';
+      document.getElementById('kpi-rate').textContent = u.usage_rate != null ? `${u.usage_rate.toFixed(2)}/hr` : '--';
+      document.getElementById('kpi-active').textContent = u.active_assignments ?? 0;
+      document.getElementById('kpi-history-units').textContent = (data.total_estimated_units_history ?? 0).toFixed(2);
+      if (u.updated_at) {
+        document.getElementById('last-sync').textContent = `Sync: ${new Date(u.updated_at * 1000).toLocaleTimeString()}`;
+      }
+      renderActiveSessions(data.managed_sessions || [], data.unmanaged_sessions || []);
+    }
+
+    function renderActiveSessions(managed, unmanaged) {
+      const container = document.getElementById('active-sessions');
+      if (managed.length === 0 && unmanaged.length === 0) {
+        container.innerHTML = `<div class="text-sm text-slate-500 bg-slate-900/50 border border-slate-800 rounded-xl p-4">Nenhuma sessão ativa no momento (consumo 0.00/hr).</div>`;
+        return;
+      }
+
+      const cards = [];
+      for (const s of managed) {
+        const badgeColor = s.status === 'running' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+          : s.status === 'starting' ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+          : s.status === 'error' ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+          : 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+
+        const idleText = s.keep_alive
+          ? `<span class="text-emerald-400 font-medium">Keep-alive ON (ping a cada ${s.keep_alive_interval_min}m)</span>`
+          : s.idle_timeout_min > 0 && s.idle_remaining_sec != null
+            ? `<span class="text-amber-300">Auto-stop em ${fmtDuration(s.idle_remaining_sec)} (inativo há ${fmtDuration(s.idle_sec)})</span>`
+            : `<span class="text-slate-400">Auto-stop desativado</span>`;
+
+        const endpointHtml = s.local_port > 0
+          ? `<span class="px-2 py-0.5 rounded bg-slate-800 text-sky-300 font-mono text-xs">http://localhost:${s.local_port}</span>`
+          : '';
+
+        const logsHtml = (s.logs || []).slice(-12).map(l => escapeHtml(l)).join('\n');
+
+        cards.push(`
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="space-y-1">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="font-semibold text-white">${escapeHtml(s.preset_name)}</span>
+                  <span class="px-2 py-0.5 text-xs rounded-full border ${badgeColor}">${escapeHtml(s.status)}</span>
+                  <span class="px-2 py-0.5 text-xs rounded bg-slate-800 text-slate-300">sessão: ${escapeHtml(s.session_name)}</span>
+                  <span class="px-2 py-0.5 text-xs rounded bg-slate-800 text-slate-300">GPU: ${escapeHtml(s.gpu)}</span>
+                  ${endpointHtml}
+                </div>
+                <div class="text-xs text-slate-400 flex flex-wrap gap-4">
+                  <span>Ligada há: <strong class="text-slate-200">${fmtDuration(s.elapsed_sec)}</strong></span>
+                  <span>Taxa: <strong class="text-amber-300">${s.rate_per_hour.toFixed(2)}/hr</strong></span>
+                  <span>Est. gasto: <strong class="text-purple-300">${s.estimated_units.toFixed(3)} u</strong></span>
+                  <span>${idleText}</span>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <button onclick="toggleKeepAlive('${escapeHtml(s.session_name)}', ${!s.keep_alive})"
+                  class="px-3 py-1.5 rounded-lg text-xs font-medium border ${s.keep_alive ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300' : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'}">
+                  ${s.keep_alive ? 'Desativar Keep-Alive' : 'Ativar Keep-Alive'}
+                </button>
+                <button onclick="touchSession('${escapeHtml(s.session_name)}')"
+                  class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300">
+                  Resetar Timer
+                </button>
+                <button onclick="stopSession('${escapeHtml(s.session_name)}')"
+                  class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white">
+                  Encerrar
+                </button>
+              </div>
+            </div>
+            ${s.error_message ? `<div class="text-xs text-rose-300 bg-rose-950/50 border border-rose-800 rounded p-2">${escapeHtml(s.error_message)}</div>` : ''}
+            <pre class="bg-slate-950 border border-slate-800 rounded-lg p-3 text-[11px] font-mono text-slate-400 overflow-x-auto max-h-40">${logsHtml || 'Sem logs ainda.'}</pre>
+          </div>
+        `);
+      }
+
+      for (const r of unmanaged) {
+        cards.push(`
+          <div class="bg-slate-900/70 border border-amber-800/50 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="font-semibold text-amber-200">Sessão Externa: ${escapeHtml(r.session_name)}</span>
+                <span class="px-2 py-0.5 text-xs rounded bg-slate-800 text-slate-300">${escapeHtml(r.hardware)} (${escapeHtml(r.variant)})</span>
+                <span class="px-2 py-0.5 text-xs rounded bg-slate-800 text-slate-400">${escapeHtml(r.status)}</span>
+              </div>
+              <div class="text-xs text-slate-400 mt-1">Iniciada fora do painel (ex.: via terminal). Você pode encerrá-la por aqui.</div>
+            </div>
+            <button onclick="stopSession('${escapeHtml(r.session_name)}')"
+              class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white">
+              Encerrar
+            </button>
+          </div>
+        `);
+      }
+
+      container.innerHTML = cards.join('');
+    }
+
+    async function loadPresets() {
+      const data = await api('/api/presets');
+      document.getElementById('yaml-textarea').value = data.raw_yaml || '';
+      const grid = document.getElementById('presets-grid');
+      const entries = Object.entries(data.presets || {});
+      if (entries.length === 0) {
+        grid.innerHTML = `<div class="text-sm text-slate-500">Nenhum preset configurado em presets.yaml.</div>`;
+        return;
+      }
+      grid.innerHTML = entries.map(([id, p]) => `
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between gap-3">
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="font-semibold text-white">${escapeHtml(p.name)}</h3>
+              <span class="px-2 py-0.5 text-xs rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">${escapeHtml(p.gpu)}</span>
+            </div>
+            <p class="text-xs text-slate-400">${escapeHtml(p.description)}</p>
+            <div class="flex flex-wrap gap-2 pt-1 text-[11px] text-slate-400">
+              <span class="px-2 py-0.5 rounded bg-slate-800">sessão: ${escapeHtml(p.session)}</span>
+              ${p.ollama_model ? `<span class="px-2 py-0.5 rounded bg-slate-800">modelo: ${escapeHtml(p.ollama_model)}</span>` : ''}
+              ${p.local_port ? `<span class="px-2 py-0.5 rounded bg-slate-800">porta: :${p.local_port}</span>` : ''}
+              <span class="px-2 py-0.5 rounded bg-slate-800">${p.keep_alive ? 'keep-alive ON' : `auto-stop: ${p.idle_timeout_min}m`}</span>
+            </div>
+          </div>
+          <div class="flex justify-end">
+            <button onclick="startPreset('${escapeHtml(id)}')"
+              class="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition">
+              Iniciar Preset
+            </button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function loadHistory() {
+      const data = await api('/api/history?limit=20');
+      const body = document.getElementById('history-body');
+      const items = data.items || [];
+      if (items.length === 0) {
+        body.innerHTML = `<tr><td colspan="7" class="px-4 py-4 text-slate-500 text-center">Nenhum histórico registrado ainda.</td></tr>`;
+        return;
+      }
+      body.innerHTML = items.map(it => `
+        <tr class="hover:bg-slate-800/40">
+          <td class="px-4 py-2 font-medium text-white">${escapeHtml(it.session_name)}</td>
+          <td class="px-4 py-2">${escapeHtml(it.preset_id || '-')}</td>
+          <td class="px-4 py-2">${escapeHtml(it.gpu || '-')}</td>
+          <td class="px-4 py-2">${fmtDuration(it.duration_sec)}</td>
+          <td class="px-4 py-2">${(it.rate_per_hour || 0).toFixed(2)}/hr</td>
+          <td class="px-4 py-2 text-purple-300">${(it.estimated_units || 0).toFixed(3)}</td>
+          <td class="px-4 py-2">${escapeHtml(it.stop_reason || it.status)}</td>
+        </tr>
+      `).join('');
+    }
+
+    async function startPreset(id) {
+      try {
+        await api(`/api/presets/${encodeURIComponent(id)}/start`, { method: 'POST' });
+        showToast(`Preset '${id}' iniciado! Acompanhe os logs abaixo.`);
+        await refreshOverview(false);
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    async function stopSession(name) {
+      try {
+        await api(`/api/sessions/${encodeURIComponent(name)}/stop`, { method: 'POST' });
+        showToast(`Sessão '${name}' encerrada.`);
+        await refreshAll(true);
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    async function toggleKeepAlive(name, enabled) {
+      try {
+        await api(`/api/sessions/${encodeURIComponent(name)}/keepalive`, {
+          method: 'POST',
+          body: JSON.stringify({ enabled }),
+        });
+        showToast(`Keep-alive ${enabled ? 'ativado' : 'desativado'} para '${name}'.`);
+        await refreshOverview(false);
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    async function touchSession(name) {
+      try {
+        await api(`/api/sessions/${encodeURIComponent(name)}/touch`, { method: 'POST' });
+        showToast(`Timer de inatividade resetado para '${name}'.`);
+        await refreshOverview(false);
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    function toggleEditor() {
+      document.getElementById('yaml-editor-box').classList.toggle('hidden');
+    }
+
+    async function saveYaml() {
+      try {
+        const content = document.getElementById('yaml-textarea').value;
+        await api('/api/presets', { method: 'PUT', body: JSON.stringify({ content }) });
+        showToast('presets.yaml salvo e validado!');
+        await loadPresets();
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    async function refreshAll(forceColab = false) {
+      await Promise.all([refreshOverview(forceColab), loadPresets(), loadHistory()]);
+    }
+
+    refreshAll(false);
+    setInterval(() => {
+      refreshOverview(false).catch(() => {});
+      loadHistory().catch(() => {});
+    }, 5000);
+  </script>
+</body>
+</html>

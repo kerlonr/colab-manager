@@ -1,0 +1,73 @@
+# Presets do Colab Manager — edite aqui ou direto pela interface web!
+# Campos suportados por preset:
+#   name: Nome amigável exibido no painel
+#   description: Descrição curta do uso
+#   session: Nome da sessão no google-colab-cli (ex.: ia, midas)
+#   gpu: T4 | L4 | G4 | A100 | H100 | none (CPU)
+#   high_mem: true | false
+#   idle_timeout_min: Minutos sem atividade antes de encerrar automaticamente (0 = desativado)
+#   keep_alive: true | false (se true, pinga a VM periodicamente e não encerra por inatividade)
+#   keep_alive_interval_min: Intervalo do ping em minutos quando keep_alive=true
+#   local_port: Porta exposta no seu PC (ex.: 11434)
+#   remote_port: Porta dentro da VM do Colab (ex.: 11434)
+#   ollama_model: Modelo Ollama para baixar e pré-carregar (opcional)
+#   ollama_context_length: Janela de contexto do Ollama (padrão: 32768)
+#   bootstrap_script: Script bash customizado rodado na VM ao subir (opcional; se vazio e ollama_model definido, instala Ollama automaticamente)
+
+presets:
+  ollama-l4-coder:
+    name: "Ollama L4 · Qwen3 Coder 30B (MoE)"
+    description: "GPU L4 (24GB, ~2.73/hr) com Qwen3 Coder 30B (3.3B ativos) para OpenCode e agentes."
+    session: "ia"
+    gpu: "L4"
+    high_mem: false
+    idle_timeout_min: 30
+    keep_alive: false
+    keep_alive_interval_min: 10
+    local_port: 11434
+    remote_port: 11434
+    ollama_model: "qwen3-coder:30b"
+    ollama_context_length: 32768
+
+  midas-batch-l4:
+    name: "Midas Batch · L4 (Análise de PDFs)"
+    description: "GPU L4 com Qwen3 14B para resumir Fatos Relevantes e relatórios de FIIs/Ações em lote."
+    session: "midas"
+    gpu: "L4"
+    high_mem: false
+    idle_timeout_min: 15
+    keep_alive: false
+    keep_alive_interval_min: 10
+    local_port: 11434
+    remote_port: 11434
+    ollama_model: "qwen3:14b"
+    ollama_context_length: 32768
+
+  ollama-t4-economico:
+    name: "Ollama T4 · Econômico (1.32/hr)"
+    description: "GPU T4 (15GB, ~1.32/hr) com Qwen2.5 Coder 7B para tarefas leves e processamento em lote."
+    session: "ia-t4"
+    gpu: "T4"
+    high_mem: false
+    idle_timeout_min: 20
+    keep_alive: false
+    keep_alive_interval_min: 10
+    local_port: 11434
+    remote_port: 11434
+    ollama_model: "qwen2.5-coder:7b"
+    ollama_context_length: 16384
+
+  sandbox-cpu:
+    name: "Sandbox Linux (CPU)"
+    description: "VM Ubuntu descartável na nuvem (sem GPU) para rodar scripts ou testes isolados."
+    session: "sandbox"
+    gpu: "none"
+    high_mem: false
+    idle_timeout_min: 30
+    keep_alive: false
+    keep_alive_interval_min: 10
+    local_port: 0
+    remote_port: 0
+    ollama_model: ""
+    bootstrap_script: |
+      echo "Sandbox pronto em $(hostname) — $(uname -a)"

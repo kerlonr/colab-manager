@@ -1,0 +1,16 @@
+services:
+  colab-manager:
+    build: .
+    container_name: colab-local-ai-manager
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - COLAB_MANAGER_ROOT=/app
+      - COLAB_PRESETS_PATH=/app/presets.yaml
+      - COLAB_DATA_DIR=/app/data
+    volumes:
+      - ${HOME}/.config/colab-cli:/root/.config/colab-cli
+      - ${HOME}/.local/share/python_keyring:/root/.local/share/python_keyring
+      - ${HOME}/.ssh:/root/.ssh:ro
+      - ./presets.yaml:/app/presets.yaml
+      - ./data:/app/data
