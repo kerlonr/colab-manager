@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.1.0 (2026-12-16)
+
+
+### Features
+
+* add interactive WebSocket PTY terminal (xterm.js) with SSH ControlMaster multiplexing ([ac0395c](https://github.com/thalesgmartins/colab-manager/commit/ac0395cb535dc24eed6530a0866f6b83fbac7780))
+* initial Colab AI Manager web dashboard, YAML presets, Docker setup, and CLI scripts ([e19c31d](https://github.com/thalesgmartins/colab-manager/commit/e19c31d4af2ef092d6e86c23e82af415355fcf19))
+* refactor dashboard with SSE live logs, tabbed UI, preset form CRUD, and upgraded terminal ([95dfb4f](https://github.com/thalesgmartins/colab-manager/commit/95dfb4f81cadebb790ad445ecff9de3d92a47b23))
+* release v0.1.0 architecture, Midas API, tests, and CI/CD workflows ([4dc94a0](https://github.com/thalesgmartins/colab-manager/commit/4dc94a004d89957b00a682d877608d5567298baf))
+
+
+### Bug Fixes
+
+* pass -F /dev/null to ssh to ignore mounted ~/.ssh/config ownership in Docker ([e2d7f19](https://github.com/thalesgmartins/colab-manager/commit/e2d7f194479748b288cd21feab3a56f80b34d334))
