@@ -52,3 +52,27 @@ def save_presets_raw(content: str) -> Dict[str, PresetConfig]:
     PRESETS_PATH.parent.mkdir(parents=True, exist_ok=True)
     PRESETS_PATH.write_text(content, encoding="utf-8")
     return parsed.presets
+
+
+def upsert_preset(preset_id: str, preset: PresetConfig) -> Dict[str, PresetConfig]:
+    presets = load_presets()
+    presets[preset_id] = preset
+    payload = {"presets": {k: v.model_dump() for k, v in presets.items()}}
+    PRESETS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    PRESETS_PATH.write_text(
+        yaml.safe_dump(payload, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+    return presets
+
+
+def delete_preset(preset_id: str) -> Dict[str, PresetConfig]:
+    presets = load_presets()
+    if preset_id in presets:
+        del presets[preset_id]
+        payload = {"presets": {k: v.model_dump() for k, v in presets.items()}}
+        PRESETS_PATH.write_text(
+            yaml.safe_dump(payload, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+    return presets
