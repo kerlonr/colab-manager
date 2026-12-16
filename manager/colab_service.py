@@ -158,6 +158,7 @@ class ColabManagerService:
         proxy_cmd = f"{self.colab_bin} ssh --proxy-mode -s {session_name}"
         args = [
             "ssh",
+            "-F", "/dev/null",
             "-o", "StrictHostKeyChecking=no",
             "-o", "UserKnownHostsFile=/dev/null",
             "-o", "ServerAliveInterval=30",
@@ -172,7 +173,7 @@ class ColabManagerService:
     def build_terminal_ssh_cmd(self, session_name: str) -> List[str]:
         ctl = self._ssh_control_path(session_name)
         if os.path.exists(ctl):
-            return ["ssh", "-S", ctl, "-tt", "root@colab"]
+            return ["ssh", "-F", "/dev/null", "-S", ctl, "-tt", "root@colab"]
         return self._ssh_base_args(session_name) + ["-tt", "root@colab"]
 
     async def refresh_colab_state(self) -> Dict[str, Any]:
