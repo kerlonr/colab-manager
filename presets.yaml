@@ -6,6 +6,7 @@
 #   gpu: T4 | L4 | G4 | A100 | H100 | none (CPU)
 #   high_mem: true | false
 #   idle_timeout_min: Minutos sem atividade antes de encerrar automaticamente (0 = desativado)
+#   max_runtime_min: Tempo máximo absoluto de vida da sessão em minutos (0 = ilimitado)
 #   keep_alive: true | false (se true, pinga a VM periodicamente e não encerra por inatividade)
 #   keep_alive_interval_min: Intervalo do ping em minutos quando keep_alive=true
 #   local_port: Porta exposta no seu PC (ex.: 11434)
@@ -22,6 +23,7 @@ presets:
     gpu: "L4"
     high_mem: false
     idle_timeout_min: 30
+    max_runtime_min: 0
     keep_alive: false
     keep_alive_interval_min: 10
     local_port: 11434
@@ -36,6 +38,7 @@ presets:
     gpu: "L4"
     high_mem: false
     idle_timeout_min: 15
+    max_runtime_min: 120
     keep_alive: false
     keep_alive_interval_min: 10
     local_port: 11434
@@ -50,6 +53,7 @@ presets:
     gpu: "T4"
     high_mem: false
     idle_timeout_min: 20
+    max_runtime_min: 0
     keep_alive: false
     keep_alive_interval_min: 10
     local_port: 11434
@@ -64,6 +68,7 @@ presets:
     gpu: "none"
     high_mem: false
     idle_timeout_min: 30
+    max_runtime_min: 0
     keep_alive: false
     keep_alive_interval_min: 10
     local_port: 0

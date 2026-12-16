@@ -1,0 +1,170 @@
+:root {
+  --cm-bg: #020617;
+  --cm-surface: #0f172a;
+  --cm-surface-elevated: #1e293b;
+  --cm-border: #1e293b;
+  --cm-border-strong: #334155;
+  --cm-text: #f1f5f9;
+  --cm-text-muted: #94a3b8;
+  --cm-accent: #38bdf8;
+  --cm-success: #34d399;
+  --cm-warning: #fbbf24;
+  --cm-danger: #fb7185;
+  --cm-terminal-bg: #0b1120;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom Scrollbar */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--cm-border-strong) var(--cm-surface);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--cm-surface);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--cm-border-strong);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+
+/* Active Nav Tab */
+.tab-btn[data-active="true"] {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+/* SSE Status Pill */
+.sse-pill[data-state="connected"] {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+.sse-pill[data-state="connected"] .sse-pill-dot {
+  background: #34d399;
+}
+
+.sse-pill[data-state="connecting"],
+.sse-pill[data-state="reconnecting"] {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fcd34d;
+}
+.sse-pill[data-state="connecting"] .sse-pill-dot,
+.sse-pill[data-state="reconnecting"] .sse-pill-dot {
+  background: #fbbf24;
+  animation: cm-pulse 1.4s ease-in-out infinite;
+}
+
+.sse-pill[data-state="error"],
+.sse-pill[data-state="unauthorized"] {
+  background: rgba(244, 63, 94, 0.14);
+  border-color: rgba(244, 63, 94, 0.4);
+  color: #fda4af;
+}
+.sse-pill[data-state="error"] .sse-pill-dot,
+.sse-pill[data-state="unauthorized"] .sse-pill-dot {
+  background: #fb7185;
+}
+
+@keyframes cm-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+/* 5-Stage Boot Stepper */
+.boot-stepper {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding-top: 0.25rem;
+}
+
+.boot-stepper .boot-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 0.4rem;
+  font-size: 11px;
+  line-height: 1.25;
+  border: 1px solid transparent;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.boot-stepper .boot-step[data-state="pending"] {
+  background: rgba(30, 41, 59, 0.7);
+  border-color: rgba(51, 65, 85, 0.6);
+  color: #64748b;
+}
+
+.boot-stepper .boot-step[data-state="active"] {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+  animation: cm-pulse 1.5s ease-in-out infinite;
+}
+
+.boot-stepper .boot-step[data-state="done"] {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+
+.boot-stepper .boot-step[data-state="error"] {
+  background: rgba(244, 63, 94, 0.2);
+  border-color: rgba(244, 63, 94, 0.55);
+  color: #fda4af;
+  font-weight: 600;
+}
+
+.boot-stepper .boot-sep {
+  color: #334155;
+  font-size: 10px;
+  user-select: none;
+}
+
+/* Terminal Modal & xterm.js layout (prevents double scrollbars) */
+.terminal-box--fullscreen {
+  max-width: none !important;
+  width: 100% !important;
+  height: 96vh !important;
+  border-radius: 0 !important;
+}
+
+#terminal-container {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--cm-terminal-bg);
+  overflow: hidden;
+}
+
+#terminal-container .xterm {
+  height: 100%;
+  width: 100%;
+}
+
+#terminal-container .xterm-viewport {
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+}

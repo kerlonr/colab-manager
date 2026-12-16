@@ -1,5 +1,6 @@
 services:
   colab-manager:
+    image: ghcr.io/thalesgmartins/colab-manager:latest
     build: .
     container_name: colab-local-ai-manager
     restart: unless-stopped

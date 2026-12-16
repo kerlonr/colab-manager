@@ -1,0 +1,12 @@
+services:
+  colab-manager:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # Monta o código local para hot-reload sem precisar rebuildar a imagem a cada edição:
+    volumes:
+      - ./app:/app/app
+      - ./presets.yaml:/app/presets.yaml
+      - ./data:/app/data
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8090", "--reload"]
+    restart: "no"

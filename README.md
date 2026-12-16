@@ -1,192 +1,178 @@
-# colab-local-ai
+# colab-manager (v0.1.0)
 
-Scripts para transformar uma GPU do **Google Colab** (via [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli)) em um servidor **Ollama** acessível localmente em `http://localhost:11434` através de um túnel SSH seguro — ideal para rodar agentes e testes locais sem gastar a cota do seu plano principal.
+Gerenciador Web, API HTTP e conjunto de scripts para transformar uma GPU do **Google Colab** (via [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli)) em um servidor **Ollama / OpenAI-compatible** acessível localmente através de túnel SSH seguro — com auto-stop por inatividade, keep-alive, terminal PTY no navegador e histórico de consumo em SQLite.
 
 ```text
-Sua Máquina (Agentes / IDE / SDK)
+Sua Máquina (Midas / Maestri / OpenCode / SDKs)
    └── http://localhost:11434/v1
           ▲
-          │  Túnel SSH (colab ssh --proxy-mode)
+          │  Túnel SSH (colab ssh --proxy-mode) + Proxy TCP com touch()
           ▼
-VM Google Colab (GPU T4/L4/A100)
+VM Google Colab (GPU T4 / L4 / G4 / A100 / H100 / CPU)
    └── Ollama (127.0.0.1:11434)
 ```
 
 ---
 
-## 0. Painel Web + API (Docker)
+## 1. Painel Web (`http://localhost:8090`)
 
-Você pode gerenciar suas sessões do Colab por uma interface web em **`http://localhost:8090`** com presets configuráveis em [`presets.yaml`](presets.yaml), auto-stop por inatividade, keep-alive opcional e histórico de consumo em SQLite:
+A interface web (`app/web/static/`) oferece 4 abas:
+
+* **Dashboard:**
+  * KPIs em tempo real (saldo de Compute Units, taxa `/hr`, sessões ativas e gasto acumulado no histórico).
+  * Indicador SSE ao vivo (`#sse-pill`) com atualização granular sem flicker (preserva seleção e scroll dos logs, além de não sobrescrever `<select>` em foco).
+  * **Stepper visual de 5 etapas** (`1. VM Colab` → `2. Bootstrap` → `3. Túnel` → `4. Healthcheck` → `5. Pronto`), destacando `failed_stage` em vermelho em caso de erro.
+  * Controles por sessão: **Terminal Web (`xterm.js`)** com `Ctrl+Shift+C`/`Ctrl+Shift+V`, maximizar, atalhos rápidos (`nvidia-smi`, `ollama ps`, `ollama list`, `tail -n 40 /tmp/ollama.log`, `df -h /content`, `clear`), `Reconectar` e `Reconectar (--force)`, ajuste de auto-stop, toggle de keep-alive e encerramento.
+* **Presets:**
+  * Editor visual completo (GPUs `L4`, `T4`, `G4`, `A100`, `H100`, `none`, `local_port`/`remote_port` separados, `keep_alive_interval_min`, `max_runtime_min`, validação de slug).
+  * Editor YAML direto (`presets.yaml`) com indicador de alterações não salvas, erro inline HTTP 400 e atalho `Ctrl+S` para salvar.
+* **Histórico:**
+  * Tabela persistida em SQLite (`data/manager.db`) com duração, taxa/hr, unidades estimadas e motivo de encerramento.
+* **Integrações & API:**
+  * Seletor de preset com snippets prontos para copiar para **Midas** (`POST /api/presets/{id}/start?wait=true`), **Maestri / OpenCode** e **`curl`**, além da tabela completa de endpoints.
+* **Autenticação opcional:**
+  * Se `COLAB_MANAGER_API_KEY` estiver configurada no servidor e a API responder `401`, a interface solicita a chave e a armazena em `localStorage`.
+
+---
+
+## 2. Docker & Desenvolvimento Local
+
+### Produção / Uso padrão (GHCR ou build local)
 
 ```bash
-# Subir o painel em container (usa seu login salvo do colab-cli e chaves SSH)
+# Subir usando a imagem publicada ou build local (usa login salvo do colab-cli e chaves SSH)
 docker compose up -d --build
 
-# Abrir no navegador:
+# Healthcheck e painel:
+curl -fsS http://127.0.0.1:8090/healthz
 # http://localhost:8090
 ```
 
-**Recursos do painel:**
-* **Presets em YAML (`presets.yaml`):** defina GPUs, modelos Ollama, portas, `idle_timeout_min`, `keep_alive` e scripts customizados — editável inclusive pela própria interface web.
-* **Auto-stop real por inatividade:** todo tráfego que passa pela porta local (ex.: `localhost:11434`) reseta o timer de inatividade automaticamente; se ficar `X` minutos sem uso, a VM é encerrada sozinha.
-* **Keep-alive:** toggle por sessão para manter a VM ativa enviando pings periódicos quando você não quer que ela caia.
-* **API HTTP para automações (ex.: Midas):**
-  * `GET /api/overview?refresh=true` — saldo, taxa `/hr` e sessões ativas
-  * `POST /api/presets/{preset_id}/start` — sobe um preset (ex.: `midas-batch-l4`)
-  * `POST /api/sessions/{session_name}/stop` — encerra a sessão
-  * `POST /api/sessions/{session_name}/keepalive` — `{"enabled": true|false}`
-  * `POST /api/sessions/{session_name}/touch` — reseta o timer de inatividade
+O `docker-compose.yml` utiliza `network_mode: host` e monta 5 volumes essenciais:
+1. `${HOME}/.config/colab-cli:/root/.config/colab-cli`
+2. `${HOME}/.local/share/python_keyring:/root/.local/share/python_keyring`
+3. `${HOME}/.ssh:/root/.ssh:ro`
+4. `./presets.yaml:/app/presets.yaml`
+5. `./data:/app/data`
+
+### Hot-reload local
+
+Para desenvolver com `--reload` sem rebuildar a imagem a cada alteração:
+
+```bash
+cp docker-compose.override.yml.example docker-compose.override.yml
+docker compose up --build
+```
+
+Ou rodando diretamente no host com Python 3.12+:
+
+```bash
+pip install -e ".[dev]"
+uvicorn app.main:app --host 0.0.0.0 --port 8090 --reload
+```
 
 ---
 
-## 1. Scripts incluídos (CLI)
+## 3. Presets YAML (`presets.yaml`)
+
+Cada entrada em `presets:` suporta:
+
+| Campo | Descrição |
+| :--- | :--- |
+| `name` | Nome amigável exibido no painel |
+| `description` | Descrição curta do ambiente |
+| `session` | Nome da sessão no `google-colab-cli` (ex.: `ia`, `midas`) |
+| `gpu` | `T4`, `L4`, `G4`, `A100`, `H100` ou `none` (CPU) |
+| `high_mem` | `true` \| `false` |
+| `idle_timeout_min` | Minutos sem atividade antes do auto-stop (`0` = desativado) |
+| `keep_alive` | `true` \| `false` (envia pings periódicos e desativa auto-stop por inatividade) |
+| `keep_alive_interval_min` | Intervalo do ping em minutos quando `keep_alive: true` |
+| `max_runtime_min` | Limite máximo absoluto de execução em minutos (`0` = sem limite) |
+| `local_port` | Porta local exposta no host (ex.: `11434`) |
+| `remote_port` | Porta dentro da VM do Colab (ex.: `11434`) |
+| `ollama_model` | Modelo Ollama para baixar e pré-carregar (opcional) |
+| `ollama_context_length` | Janela de contexto do Ollama (padrão: `32768`) |
+| `bootstrap_script` | Script bash customizado rodado na VM ao subir (opcional) |
+
+---
+
+## 4. API HTTP para Midas (`?wait=true`) e Automações
+
+Principais rotas expostas por `app.main:app`:
+
+* `GET /healthz` — healthcheck
+* `GET /api/overview?refresh=false` — saldo, taxa `/hr` e sessões ativas
+* `GET /api/events` — stream SSE em tempo real
+* `GET /api/presets` / `PUT /api/presets` / `POST /api/presets/{preset_id}` / `DELETE /api/presets/{preset_id}`
+* `POST /api/presets/{preset_id}/start?wait=true&timeout_sec=600` — sobe o preset e aguarda até `ready` (ideal para jobs batch)
+* `POST /api/sessions/{session_name}/stop` — encerra túnel e VM no Colab
+* `POST /api/sessions/{session_name}/keepalive` — `{"enabled": true|false}`
+* `POST /api/sessions/{session_name}/idle-timeout` — `{"minutes": 30}`
+* `POST /api/sessions/{session_name}/touch` — reseta o timer de inatividade
+* `GET /api/history?limit=30` — histórico de sessões
+* `WS /ws/terminal/{session_name}?force=false` — terminal PTY interativo
+
+### Exemplo para o Midas (Python `httpx` + OpenAI SDK)
+
+```python
+import httpx
+from openai import OpenAI
+
+MANAGER_URL = "http://localhost:8090"
+session_name = "midas"
+
+try:
+    with httpx.Client(timeout=660.0) as http:
+        resp = http.post(
+            f"{MANAGER_URL}/api/presets/midas-batch-l4/start",
+            params={"wait": "true", "timeout_sec": 600},
+        )
+        resp.raise_for_status()
+        session = resp.json()
+        session_name = session["session_name"]
+        local_port = session.get("local_port", 11434)
+
+    client = OpenAI(base_url=f"http://localhost:{local_port}/v1", api_key="ollama")
+    completion = client.chat.completions.create(
+        model="qwen3:14b",
+        messages=[{"role": "user", "content": "Resuma o Fato Relevante anexado."}],
+    )
+    print(completion.choices[0].message.content)
+finally:
+    with httpx.Client(timeout=30.0) as http:
+        http.post(f"{MANAGER_URL}/api/sessions/{session_name}/stop")
+```
+
+---
+
+## 5. CI/CD, Release Please & GHCR
+
+O repositório conta com três workflows em `.github/workflows/`:
+
+* **`ci.yml`**: executa em `push` para `main` e `pull_request` com Python 3.12 (`pip install -e ".[dev]"`, `ruff check .`, `ruff format --check .` e `pytest -q`).
+* **`release-please.yml`**: usa `googleapis/release-please-action@v4` (`release-type: python`) para gerar PRs de release, atualizar versão em `pyproject.toml` e criar tags `v*`.
+* **`docker-publish.yml`**: em tags `v*` e `workflow_dispatch`, compila imagem multi-arch (`linux/amd64`, `linux/arm64`) e publica em `ghcr.io/thalesgmartins/colab-manager` com tags semânticas (`{{version}}`, `{{major}}.{{minor}}` e `latest` em releases estáveis).
+
+---
+
+## 6. Scripts CLI incluídos
 
 | Script | O que faz |
 | :--- | :--- |
-| `./setup.sh` | Instala `uv`, `google-colab-cli` (com `keyrings.alt`), garante chave SSH (`~/.ssh/id_ed25519`), configura o host `colab-ia` em `~/.ssh/config` e valida o login (`colab usage`). |
-| `./up.sh` | Sobe a sessão `ia` no Colab (padrão `--gpu T4`), instala `zstd` + Ollama na VM, inicia `ollama serve`, baixa o modelo (padrão `qwen2.5-coder:7b`) e abre o túnel em `localhost:11434`. |
-| `./status.sh` | Mostra sessões ativas, saldo/consumo de Compute Units e testa se `http://localhost:11434/api/tags` está respondendo. |
-| `./down.sh` | Encerra a sessão no Colab (`colab stop`) e exibe o consumo zerado (`0.00/hr`). **Sempre rode ao terminar para não gastar créditos à toa!** |
+| `./setup.sh` | Instala `uv`, `google-colab-cli` (com `keyrings.alt`), garante chave SSH (`~/.ssh/id_ed25519`), configura `~/.ssh/config` e valida o login (`colab usage`). |
+| `./up.sh` | Sobe a sessão `ia` no Colab (padrão `--gpu T4`), instala Ollama, baixa o modelo e abre o túnel em `localhost:11434`. |
+| `./status.sh` | Mostra sessões ativas, saldo/consumo de Compute Units e testa `http://localhost:11434/api/tags`. |
+| `./down.sh` | Encerra a sessão no Colab (`colab stop`). |
 
-### Uso rápido
+---
+
+## 7. Integração com Maestri / OpenCode / SDKs
+
+Com um preset Ollama ativo em `localhost:11434`:
 
 ```bash
-# 1. Primeira vez (configuração local + login Google)
-./setup.sh
-
-# 2. Subir GPU + Ollama + Túnel (fica aberto no terminal)
-./up.sh
-
-# Opções úteis do up.sh:
-./up.sh --gpu L4 --model qwen2.5-coder:14b   # GPU maior (24 GB VRAM) e modelo 14B
-./up.sh --no-pull                             # Não baixa modelo (apenas sobe servidor + túnel)
-./up.sh --no-tunnel                           # Sobe servidor sem travar o terminal no túnel
-
-# 3. Em outro terminal, checar status
-./status.sh
-
-# 4. Quando terminar de usar (IMPORTANTE!)
-./down.sh
-```
-
-> **Dica de economia:** Na Tesla T4 (15 GB VRAM), o consumo observado é de ~`1.32 compute units/hr`. Modelos de 7B a 14B quantizados (`qwen2.5-coder:7b`, `qwen2.5-coder:14b`, `llama3.1:8b`, `qwen3:8b`) cabem com folga.
-
----
-
-## 2. Como configurar nas suas ferramentas
-
-Com o `./up.sh` rodando, você tem dois endpoints locais disponíveis:
-* **OpenAI-compatible:** `http://localhost:11434/v1` (API Key: qualquer texto, ex.: `ollama`)
-* **Ollama nativo:** `http://localhost:11434`
-
----
-
-### A) Google Antigravity (`agy`, SDK e MCP)
-
-O comando `agy` no terminal utiliza os modelos gerenciados da sua conta Google. Para usar o modelo do Colab dentro do ecossistema Antigravity sem gastar sua cota principal, há duas formas principais:
-
-#### 1. Via Antigravity Python SDK (`LocalOpenAIAgentConfig`)
-O SDK Python do Antigravity suporta endpoints OpenAI-compatíveis locais diretamente:
-
-```python
-import asyncio
-from google_antigravity import Agent, LocalOpenAIAgentConfig, policy
-
-async def main():
-    config = LocalOpenAIAgentConfig(
-        base_url="http://localhost:11434/v1",
-        model="qwen2.5-coder:7b",
-        workspaces=["/caminho/do/seu/projeto"],
-        policies=[policy.allow_all()],
-    ).lightweight()
-
-    async with Agent(config) as agent:
-        response = await agent.chat("Analise este repositório e sugira melhorias.")
-        async for token in response:
-            print(token, end="", flush=True)
-
-asyncio.run(main())
-```
-
-#### 2. Via servidor MCP no `agy`
-Se quiser que o `agy` delegue subtarefas (ex.: resumos, geração de rascunhos, triagem) para o modelo local do Colab, você pode registrar um servidor MCP que converse com `http://localhost:11434`:
-
-```bash
-agy mcp add ollama-colab -- <comando-do-seu-servidor-mcp>
-```
-
----
-
-### B) Maestri
-
-No **Maestri**, cada nó no canvas roda um terminal de agente (como OpenCode, Claude Code ou scripts/harnesses próprios). Para fazer um nó usar o Ollama do Colab em vez de uma API paga:
-
-1. Abra o terminal do nó desejado no canvas do Maestri.
-2. Exporte as variáveis de ambiente apontando para o túnel local antes de iniciar o agente:
-   ```bash
-   export OPENAI_BASE_URL="http://localhost:11434/v1"
-   export OPENAI_API_KEY="ollama"
-   export OPENAI_MODEL="qwen2.5-coder:7b"
-   ```
-   *(Se o seu harness usar `OLLAMA_HOST`, exporte também: `export OLLAMA_HOST="http://localhost:11434"`).*
-3. Inicie o agente dentro desse nó. Se quiser conectar vários nós, cada nó apontando para `localhost:11434` compartilhará o mesmo servidor Ollama na GPU do Colab.
-
----
-
-### C) Outras ferramentas e frameworks
-
-#### 1. OpenCode
-No arquivo de configuração do OpenCode (`~/.config/opencode/opencode.json` ou `opencode.json` no projeto), configure um provider OpenAI-compatible ou Ollama:
-
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "ollama-colab": {
-      "npm": "@ai-sdk/openai-compatible",
-      "name": "Ollama (Colab GPU)",
-      "options": {
-        "baseURL": "http://localhost:11434/v1",
-        "apiKey": "ollama"
-      },
-      "models": {
-        "qwen2.5-coder:7b": {
-          "name": "Qwen 2.5 Coder 7B (Colab T4)"
-        }
-      }
-    }
-  }
-}
-```
-
-#### 2. VS Code (Continue / Cline / Roo Code)
-* **Provider:** `Ollama` (ou `OpenAI Compatible`)
-* **Base URL / API Base:** `http://localhost:11434` (para provider Ollama) ou `http://localhost:11434/v1` (para OpenAI Compatible)
-* **Model:** `qwen2.5-coder:7b`
-* **API Key:** `ollama`
-
-#### 3. Python (`openai` SDK / LangChain / CrewAI)
-```python
-from openai import OpenAI
-
-client = OpenAI(
-    base_url="http://localhost:11434/v1",
-    api_key="ollama",
-)
-
-resp = client.chat.completions.create(
-    model="qwen2.5-coder:7b",
-    messages=[{"role": "user", "content": "Olá!"}],
-)
-print(resp.choices[0].message.content)
-```
-
-#### 4. Teste rápido via `curl`
-```bash
-curl http://localhost:11434/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "qwen2.5-coder:7b",
-    "messages": [{"role": "user", "content": "Responda apenas: OK"}]
-  }'
+export OPENAI_BASE_URL="http://localhost:11434/v1"
+export OPENAI_API_KEY="ollama"
+export OPENAI_MODEL="qwen3-coder:30b"
+export OLLAMA_HOST="http://localhost:11434"
 ```

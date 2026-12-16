@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Colab Manager · v0.1.0</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js"></script>
+  <link rel="stylesheet" href="/static/styles.css?v=0.1.0" />
+  <script src="/static/app.js?v=0.1.0" defer></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
+  <!-- Top Navbar -->
+  <nav class="sticky top-0 z-30 bg-slate-950/85 backdrop-blur border-b border-slate-800/80">
+    <div class="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-4 min-w-0">
+        <div class="flex items-center gap-2.5 shrink-0">
+          <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center font-bold text-xs text-white shadow">CM</div>
+          <span class="font-semibold tracking-tight text-white">Colab Manager</span>
+          <span class="hidden sm:inline-block px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-[10px] font-mono text-slate-400">v0.1.0</span>
+          <span id="sse-pill" data-state="connecting" title="Conexão SSE em tempo real"
+            class="sse-pill inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border">
+            <span class="sse-pill-dot w-1.5 h-1.5 rounded-full"></span>
+            <span class="sse-pill-label">Conectando</span>
+          </span>
+        </div>
+
+        <div class="flex items-center gap-1 overflow-x-auto">
+          <button type="button" id="tab-btn-dashboard" data-action="switch-tab" data-tab="dashboard" data-active="true"
+            class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 border border-transparent transition flex items-center gap-1.5 whitespace-nowrap">
+            Dashboard
+            <span id="nav-active-badge" class="hidden px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold tabular-nums">0</span>
+          </button>
+          <button type="button" id="tab-btn-presets" data-action="switch-tab" data-tab="presets" data-active="false"
+            class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 border border-transparent transition whitespace-nowrap">
+            Presets
+          </button>
+          <button type="button" id="tab-btn-history" data-action="switch-tab" data-tab="history" data-active="false"
+            class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 border border-transparent transition whitespace-nowrap">
+            Histórico
+          </button>
+          <button type="button" id="tab-btn-integrations" data-action="switch-tab" data-tab="integrations" data-active="false"
+            class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 border border-transparent transition whitespace-nowrap">
+            Integrações &amp; API
+          </button>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2.5 shrink-0">
+        <div class="hidden md:flex items-center gap-3 text-xs bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5">
+          <span class="text-slate-400">Saldo: <strong id="nav-balance" class="text-emerald-400 tabular-nums">--</strong></span>
+          <span class="text-slate-700">|</span>
+          <span class="text-slate-400">Taxa: <strong id="nav-rate" class="text-amber-400 tabular-nums">--</strong></span>
+        </div>
+        <button type="button" id="btn-api-key" data-action="open-auth-modal" title="Configurar API Key opcional"
+          class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-400 hover:text-slate-200 border border-slate-800 transition">
+          API Key
+        </button>
+        <button type="button" id="btn-sync" data-action="sync"
+          class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-300 border border-slate-800 transition">
+          Sincronizar
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Toast Stack -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 space-y-2 max-w-sm"></div>
+
+  <main class="max-w-6xl mx-auto px-4 py-6">
+    <!-- TAB: DASHBOARD -->
+    <section id="tab-dashboard" class="space-y-6">
+      <!-- KPI Row -->
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div class="bg-slate-900/80 border border-slate-800/90 rounded-xl p-4">
+          <div class="text-[11px] uppercase tracking-wider text-slate-400">Saldo Colab</div>
+          <div id="kpi-balance" class="text-2xl font-bold text-emerald-400 mt-1 tabular-nums">--</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">compute units</div>
+        </div>
+        <div class="bg-slate-900/80 border border-slate-800/90 rounded-xl p-4">
+          <div class="text-[11px] uppercase tracking-wider text-slate-400">Consumo Atual</div>
+          <div id="kpi-rate" class="text-2xl font-bold text-amber-400 mt-1 tabular-nums">--</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">units / hora</div>
+        </div>
+        <div class="bg-slate-900/80 border border-slate-800/90 rounded-xl p-4">
+          <div class="text-[11px] uppercase tracking-wider text-slate-400">Sessões Ativas</div>
+          <div id="kpi-active" class="text-2xl font-bold text-sky-400 mt-1 tabular-nums">--</div>
+          <div id="kpi-sync-time" class="text-[11px] text-slate-500 mt-0.5 tabular-nums">--</div>
+        </div>
+        <div class="bg-slate-900/80 border border-slate-800/90 rounded-xl p-4">
+          <div class="text-[11px] uppercase tracking-wider text-slate-400">Gasto no Histórico</div>
+          <div id="kpi-history-units" class="text-2xl font-bold text-purple-400 mt-1 tabular-nums">--</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">compute units est.</div>
+        </div>
+      </div>
+
+      <!-- Active Sessions -->
+      <div class="space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Sessões Ativas</h2>
+        </div>
+        <div id="active-sessions" class="space-y-3"></div>
+      </div>
+
+      <!-- Quick Start Presets -->
+      <div class="space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Iniciar Rápido</h2>
+          <button type="button" data-action="switch-tab" data-tab="presets" class="text-xs text-sky-400 hover:text-sky-300">Gerenciar presets →</button>
+        </div>
+        <div id="quick-presets-grid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+      </div>
+    </section>
+
+    <!-- TAB: PRESETS -->
+    <section id="tab-presets" class="hidden space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-semibold text-white">Presets de Ambiente</h2>
+          <p class="text-xs text-slate-400">Configure GPUs, modelos Ollama, auto-stop, runtime máximo e scripts de inicialização.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" data-action="open-preset-modal" class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition">
+            + Novo Preset
+          </button>
+          <button type="button" id="btn-yaml-toggle" data-action="toggle-yaml" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300 border border-slate-700 transition">
+            Editar YAML
+          </button>
+        </div>
+      </div>
+
+      <div id="presets-yaml-panel" class="hidden bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-mono text-slate-300">presets.yaml</span>
+            <span id="yaml-dirty-badge" class="hidden px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-semibold">
+              Alterações não salvas
+            </span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="hidden sm:inline text-[11px] text-slate-500 font-mono">Ctrl+S para salvar</span>
+            <button type="button" id="btn-yaml-revert" data-action="revert-yaml" class="hidden px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300 border border-slate-700">
+              Descartar
+            </button>
+            <button type="button" id="btn-yaml-save" data-action="save-yaml" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">
+              Salvar YAML
+            </button>
+          </div>
+        </div>
+        <div id="yaml-error" class="hidden text-xs text-rose-200 bg-rose-950/70 border border-rose-700/70 rounded-lg px-3 py-2 font-mono whitespace-pre-wrap"></div>
+        <textarea id="yaml-textarea" rows="20" spellcheck="false"
+          class="w-full bg-slate-950 text-slate-200 font-mono text-xs p-3 rounded-lg border border-slate-800 focus:outline-none focus:border-sky-500 leading-relaxed"></textarea>
+      </div>
+
+      <div id="presets-manage-grid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+    </section>
+
+    <!-- TAB: HISTORY -->
+    <section id="tab-history" class="hidden space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-lg font-semibold text-white">Histórico de Sessões</h2>
+          <p class="text-xs text-slate-400">Registro salvo em SQLite com duração e consumo estimado de Compute Units.</p>
+        </div>
+        <button type="button" data-action="load-history" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 border border-slate-700">
+          Recarregar
+        </button>
+      </div>
+      <div class="overflow-x-auto bg-slate-900 border border-slate-800 rounded-xl">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-800/60 text-slate-400 uppercase text-[11px]">
+            <tr>
+              <th class="px-4 py-2.5">Sessão</th>
+              <th class="px-4 py-2.5">Preset</th>
+              <th class="px-4 py-2.5">GPU</th>
+              <th class="px-4 py-2.5">Início</th>
+              <th class="px-4 py-2.5">Duração</th>
+              <th class="px-4 py-2.5">Taxa/hr</th>
+              <th class="px-4 py-2.5">Est. Units</th>
+              <th class="px-4 py-2.5">Motivo</th>
+            </tr>
+          </thead>
+          <tbody id="history-body" class="divide-y divide-slate-800 text-slate-300"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB: INTEGRATIONS & API -->
+    <section id="tab-integrations" class="hidden space-y-6">
+      <div class="flex flex-wrap items-end justify-between gap-4 bg-slate-900/80 border border-slate-800 rounded-xl p-4">
+        <div class="space-y-1">
+          <h2 class="text-lg font-semibold text-white">Integrações &amp; API HTTP</h2>
+          <p class="text-xs text-slate-400">Snippets prontos para automatizar GPU sob demanda no Midas, Maestri / OpenCode e pipelines via <code class="text-sky-300">curl</code>.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 text-xs">
+          <div>
+            <label for="integrations-preset-select" class="block text-[11px] text-slate-400 mb-1">Preset de referência</label>
+            <select id="integrations-preset-select" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-slate-200 font-mono"></select>
+          </div>
+          <div>
+            <label for="integrations-base-url" class="block text-[11px] text-slate-400 mb-1">URL do Manager</label>
+            <input id="integrations-base-url" type="text" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-slate-200 font-mono w-56" />
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 gap-4">
+        <!-- Midas Python Snippet -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+          <div class="flex items-center justify-between px-4 py-2.5 bg-slate-950/70 border-b border-slate-800">
+            <div>
+              <span class="text-xs font-semibold text-white">Midas (Python · httpx + OpenAI SDK + finally: stop)</span>
+              <span class="ml-2 text-[11px] text-slate-400">Sobe o preset com <code class="text-emerald-300">?wait=true</code>, roda inferência e garante encerramento no <code class="text-amber-300">finally</code>.</span>
+            </div>
+            <button type="button" data-action="copy-target" data-target="snippet-midas"
+              class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-sky-300 border border-slate-700 transition">
+              Copiar
+            </button>
+          </div>
+          <pre id="snippet-midas" class="p-4 text-xs font-mono text-slate-200 overflow-x-auto leading-relaxed"></pre>
+        </div>
+
+        <!-- Maestri / OpenCode Env Vars -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+          <div class="flex items-center justify-between px-4 py-2.5 bg-slate-950/70 border-b border-slate-800">
+            <div>
+              <span class="text-xs font-semibold text-white">Maestri / OpenCode (Variáveis de Ambiente)</span>
+              <span class="ml-2 text-[11px] text-slate-400">Aponta nós e agentes locais para o túnel OpenAI-compatible/Ollama.</span>
+            </div>
+            <button type="button" data-action="copy-target" data-target="snippet-maestri"
+              class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-sky-300 border border-slate-700 transition">
+              Copiar
+            </button>
+          </div>
+          <pre id="snippet-maestri" class="p-4 text-xs font-mono text-slate-200 overflow-x-auto leading-relaxed"></pre>
+        </div>
+
+        <!-- curl -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+          <div class="flex items-center justify-between px-4 py-2.5 bg-slate-950/70 border-b border-slate-800">
+            <div>
+              <span class="text-xs font-semibold text-white">curl (Start síncrono, Inferência e Stop)</span>
+              <span class="ml-2 text-[11px] text-slate-400">Comandos diretos para shell scripts e healthchecks.</span>
+            </div>
+            <button type="button" data-action="copy-target" data-target="snippet-curl"
+              class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-sky-300 border border-slate-700 transition">
+              Copiar
+            </button>
+          </div>
+          <pre id="snippet-curl" class="p-4 text-xs font-mono text-slate-200 overflow-x-auto leading-relaxed"></pre>
+        </div>
+      </div>
+
+      <!-- Endpoints Table -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+        <div class="px-4 py-3 bg-slate-950/70 border-b border-slate-800">
+          <h3 class="text-sm font-semibold text-white">Referência de Endpoints</h3>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-800/50 text-slate-400 uppercase text-[11px]">
+              <tr>
+                <th class="px-4 py-2.5">Método</th>
+                <th class="px-4 py-2.5">Rota</th>
+                <th class="px-4 py-2.5">Descrição</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800 text-slate-300">
+              <tr>
+                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/healthz</td>
+                <td class="px-4 py-2">Healthcheck da aplicação (sem autenticação).</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/overview?refresh=false</td>
+                <td class="px-4 py-2">Saldo Colab, taxa/hr, sessões gerenciadas e não gerenciadas.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/events</td>
+                <td class="px-4 py-2">Stream SSE em tempo real com snapshots do overview.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/presets</td>
+                <td class="px-4 py-2">Lista presets estruturados e conteúdo bruto de <code>presets.yaml</code>.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-amber-300">PUT</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/presets</td>
+                <td class="px-4 py-2">Valida e salva <code>presets.yaml</code> completo (<code>{"content": "..."}</code>).</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/presets/{preset_id}</td>
+                <td class="px-4 py-2">Cria ou atualiza um preset individual.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-rose-300">DELETE</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/presets/{preset_id}</td>
+                <td class="px-4 py-2">Remove um preset de <code>presets.yaml</code>.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/presets/{preset_id}/start?wait=false&amp;timeout_sec=600</td>
+                <td class="px-4 py-2">Inicia VM + bootstrap + túnel. Com <code>wait=true</code>, aguarda <code>ready</code> antes de responder.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/sessions/{session_name}/stop</td>
+                <td class="px-4 py-2">Encerra túnel local e VM no Colab.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/sessions/{session_name}/keepalive</td>
+                <td class="px-4 py-2">Liga/desliga pings periódicos (<code>{"enabled": true|false}</code>).</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/sessions/{session_name}/idle-timeout</td>
+                <td class="px-4 py-2">Ajusta auto-stop por inatividade em minutos (<code>{"minutes": 30}</code>).</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/sessions/{session_name}/touch</td>
+                <td class="px-4 py-2">Reseta o timer de inatividade da sessão.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/history?limit=30</td>
+                <td class="px-4 py-2">Histórico de sessões e unidades estimadas no SQLite.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-indigo-300">WS</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/ws/terminal/{session_name}?force=false</td>
+                <td class="px-4 py-2">Terminal interativo PTY via SSH ControlMaster (<code>force=true</code> força nova conexão).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- API Key Auth Modal -->
+  <div id="auth-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-md p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 class="text-base font-semibold text-white">Autenticação · API Key</h3>
+        <button type="button" data-action="close-auth-modal" class="text-slate-400 hover:text-white text-sm">✕</button>
+      </div>
+      <p class="text-xs text-slate-400">
+        Se o servidor estiver protegido por <code class="text-sky-300">COLAB_MANAGER_API_KEY</code>, informe a chave abaixo. Ela será salva localmente no navegador (<code class="text-slate-300">localStorage</code>).
+      </p>
+      <div id="auth-error" class="hidden text-xs text-rose-200 bg-rose-950/70 border border-rose-700/70 rounded-lg px-3 py-2"></div>
+      <form id="auth-form" class="space-y-3 text-xs">
+        <div>
+          <label for="auth-api-key-input" class="block text-slate-400 mb-1">COLAB_MANAGER_API_KEY</label>
+          <input id="auth-api-key-input" type="password" autocomplete="off" placeholder="Cole sua API Key aqui"
+            class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 font-mono focus:outline-none focus:border-sky-500" />
+        </div>
+        <div class="flex items-center justify-between pt-2 border-t border-slate-800">
+          <button type="button" data-action="clear-api-key" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-rose-300">
+            Remover chave
+          </button>
+          <div class="flex gap-2">
+            <button type="button" data-action="close-auth-modal" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300">Cancelar</button>
+            <button type="submit" class="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 font-semibold text-white">Salvar e Conectar</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Preset Form Modal -->
+  <div id="preset-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 id="preset-modal-title" class="text-base font-semibold text-white">Novo Preset</h3>
+        <button type="button" data-action="close-preset-modal" class="text-slate-400 hover:text-white text-sm">✕</button>
+      </div>
+      <div id="pf-form-error" class="hidden text-xs text-rose-200 bg-rose-950/70 border border-rose-700/70 rounded-lg px-3 py-2"></div>
+      <form id="preset-form" class="space-y-3 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="pf-id" class="block text-slate-400 mb-1">ID (slug: a-z, 0-9, -, _)</label>
+            <input id="pf-id" required placeholder="ex: midas-batch-l4"
+              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 font-mono focus:outline-none focus:border-sky-500" />
+            <p id="pf-id-error" class="hidden text-[11px] text-rose-400 mt-1"></p>
+          </div>
+          <div>
+            <label for="pf-session" class="block text-slate-400 mb-1">Nome da sessão Colab</label>
+            <input id="pf-session" required value="ia"
+              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 font-mono focus:outline-none focus:border-sky-500" />
+          </div>
+        </div>
+        <div>
+          <label for="pf-name" class="block text-slate-400 mb-1">Nome de exibição</label>
+          <input id="pf-name" required placeholder="ex: Ollama L4 · Qwen3 Coder"
+            class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-sky-500" />
+        </div>
+        <div>
+          <label for="pf-description" class="block text-slate-400 mb-1">Descrição</label>
+          <input id="pf-description" placeholder="Para que serve este ambiente"
+            class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-sky-500" />
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <div>
+            <label for="pf-gpu" class="block text-slate-400 mb-1">GPU</label>
+            <select id="pf-gpu" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-sky-500">
+              <option value="L4">L4 (24GB)</option>
+              <option value="T4">T4 (15GB)</option>
+              <option value="G4">G4</option>
+              <option value="A100">A100</option>
+              <option value="H100">H100</option>
+              <option value="none">CPU (none)</option>
+            </select>
+          </div>
+          <div>
+            <label for="pf-local-port" class="block text-slate-400 mb-1">Porta local</label>
+            <input id="pf-local-port" type="number" min="0" max="65535" value="11434"
+              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
+          </div>
+          <div>
+            <label for="pf-remote-port" class="block text-slate-400 mb-1">Porta remota (VM)</label>
+            <input id="pf-remote-port" type="number" min="0" max="65535" value="11434"
+              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label for="pf-idle" class="block text-slate-400 mb-1">Auto-stop (min)</label>
+            <input id="pf-idle" type="number" min="0" value="30"
+              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
+          </div>
+          <div>
+            <label for="pf-keepalive-interval" class="block text-slate-400 mb-1">Keep-alive ping (min)</label>
+            <input id="pf-keepalive-interval" type="number" min="1" value="10"
+              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
+          </div>
+          <div>
+            <label for="pf-max-runtime" class="block text-slate-400 mb-1">Runtime máximo (min, 0=off)</label>
+            <input id="pf-max-runtime" type="number" min="0" value="0"
+              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="pf-model" class="block text-slate-400 mb-1">Modelo Ollama (opcional)</label>
+            <input id="pf-model" placeholder="ex: qwen3-coder:30b"
+              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 font-mono focus:outline-none focus:border-sky-500" />
+          </div>
+          <div>
+            <label for="pf-ctx" class="block text-slate-400 mb-1">Contexto Ollama</label>
+            <input id="pf-ctx" type="number" min="2048" value="32768"
+              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-6 pt-1">
+          <label class="flex items-center gap-2 text-slate-300 cursor-pointer">
+            <input id="pf-highmem" type="checkbox" class="rounded bg-slate-950 border-slate-700" /> High RAM
+          </label>
+          <label class="flex items-center gap-2 text-slate-300 cursor-pointer">
+            <input id="pf-keepalive" type="checkbox" class="rounded bg-slate-950 border-slate-700" /> Keep-alive ativo por padrão
+          </label>
+        </div>
+        <div>
+          <label for="pf-script" class="block text-slate-400 mb-1">Bootstrap Script Bash (opcional)</label>
+          <textarea id="pf-script" rows="4" spellcheck="false" placeholder="Comandos extras rodados na VM ao subir"
+            class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-slate-200 font-mono focus:outline-none focus:border-sky-500"></textarea>
+        </div>
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-800">
+          <button type="button" data-action="close-preset-modal" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300">Cancelar</button>
+          <button type="submit" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-semibold text-white">Salvar Preset</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Terminal Modal -->
+  <div id="terminal-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
+    <div id="terminal-box" class="terminal-box bg-slate-900 border border-slate-700 rounded-xl w-full max-w-5xl h-[82vh] flex flex-col overflow-hidden shadow-2xl transition-all">
+      <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-950 border-b border-slate-800 shrink-0">
+        <div class="flex items-center gap-2.5">
+          <span id="terminal-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+          <span id="terminal-title" class="text-sm font-mono font-semibold text-white">Terminal</span>
+          <span id="terminal-status" class="text-xs text-slate-400"></span>
+        </div>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <button type="button" data-action="reconnect-terminal" data-force="false"
+            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-slate-200 border border-slate-700">
+            Reconectar
+          </button>
+          <button type="button" data-action="reconnect-terminal" data-force="true" title="Força nova sessão ControlMaster se houver HTTP 429 ou socket preso"
+            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-amber-300 border border-slate-700">
+            Reconectar (--force)
+          </button>
+          <button type="button" id="btn-term-fs" data-action="toggle-terminal-fullscreen"
+            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-slate-300 border border-slate-700">
+            Maximizar
+          </button>
+          <button type="button" data-action="close-terminal"
+            class="px-2.5 py-1 rounded-lg bg-rose-600/80 hover:bg-rose-500 text-[11px] font-semibold text-white">
+            Fechar
+          </button>
+        </div>
+      </div>
+      <!-- Quick Commands Bar -->
+      <div class="flex items-center gap-1.5 px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 overflow-x-auto text-[11px] shrink-0">
+        <span class="text-slate-500 mr-1 shrink-0">Atalhos:</span>
+        <button type="button" data-action="quick-cmd" data-cmd="nvidia-smi" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">nvidia-smi</button>
+        <button type="button" data-action="quick-cmd" data-cmd="ollama ps" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">ollama ps</button>
+        <button type="button" data-action="quick-cmd" data-cmd="ollama list" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">ollama list</button>
+        <button type="button" data-action="quick-cmd" data-cmd="tail -n 40 /tmp/ollama.log" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">tail -n 40 /tmp/ollama.log</button>
+        <button type="button" data-action="quick-cmd" data-cmd="df -h /content" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">df -h /content</button>
+        <button type="button" data-action="quick-cmd" data-cmd="clear" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">clear</button>
+        <span class="ml-auto text-[10px] text-slate-500 hidden md:inline shrink-0">Ctrl+Shift+C / Ctrl+Shift+V</span>
+      </div>
+      <div id="terminal-container" class="flex-1 min-h-0 p-2 bg-[#0b1120] overflow-hidden"></div>
+    </div>
+  </div>
+</body>
+</html>
