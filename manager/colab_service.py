@@ -150,6 +150,10 @@ class ColabManagerService:
             stderr_b.decode("utf-8", errors="replace"),
         )
 
+    def _ssh_control_path(self, session_name: str) -> str:
+        safe = re.sub(r"[^a-zA-Z0-9_-]", "_", session_name)
+        return f"/tmp/colab-ssh-{safe}.sock"
+
     def _ssh_base_args(self, session_name: str) -> List[str]:
         proxy_cmd = f"{self.colab_bin} ssh --proxy-mode -s {session_name}"
         args = [
@@ -164,6 +168,12 @@ class ColabManagerService:
         if ident:
             args.extend(["-i", ident])
         return args
+
+    def build_terminal_ssh_cmd(self, session_name: str) -> List[str]:
+        ctl = self._ssh_control_path(session_name)
+        if os.path.exists(ctl):
+            return ["ssh", "-S", ctl, "-tt", "root@colab"]
+        return self._ssh_base_args(session_name) + ["-tt", "root@colab"]
 
     async def refresh_colab_state(self) -> Dict[str, Any]:
         rc_u, out_u, err_u = await self._run_cmd([self.colab_bin, "usage"], timeout=20.0)
@@ -331,7 +341,18 @@ curl -fsS http://127.0.0.1:11434/v1/chat/completions -H 'Content-Type: applicati
             sess.log(f"ERRO: {exc}")
 
     async def _start_tunnel_and_proxy(self, sess: ManagedSession) -> None:
+        ctl = self._ssh_control_path(sess.session_name)
+        if os.path.exists(ctl):
+            try:
+                os.unlink(ctl)
+            except OSError:
+                pass
         tunnel_cmd = self._ssh_base_args(sess.session_name) + [
+            "-M",
+            "-S",
+            ctl,
+            "-o",
+            "ControlPersist=no",
             "-N",
             "-L",
             f"127.0.0.1:{sess.internal_tunnel_port}:localhost:{sess.remote_port}",
@@ -409,6 +430,12 @@ curl -fsS http://127.0.0.1:11434/v1/chat/completions -H 'Content-Type: applicati
                 except asyncio.TimeoutError:
                     sess.tunnel_proc.kill()
             sess.tunnel_proc = None
+        ctl = self._ssh_control_path(sess.session_name)
+        if os.path.exists(ctl):
+            try:
+                os.unlink(ctl)
+            except OSError:
+                pass
 
     async def stop_session(self, session_name: str, reason: str = "manual") -> Dict[str, Any]:
         sess = self.sessions.get(session_name)

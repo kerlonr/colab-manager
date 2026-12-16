@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Colab Local AI · Painel</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
   <div class="max-w-6xl mx-auto px-4 py-6 space-y-6">
@@ -107,7 +110,108 @@
     </section>
   </div>
 
+  <!-- Terminal Modal -->
+  <div id="terminal-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-5xl h-[80vh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="flex items-center justify-between px-4 py-2.5 bg-slate-950 border-b border-slate-800">
+        <div class="flex items-center gap-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+          <span id="terminal-title" class="text-sm font-mono font-semibold text-white">Terminal</span>
+          <span id="terminal-status" class="text-xs text-slate-400"></span>
+        </div>
+        <button onclick="closeTerminal()" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200">
+          Fechar
+        </button>
+      </div>
+      <div id="terminal-container" class="flex-1 p-2 bg-[#0b1120] overflow-hidden"></div>
+    </div>
+  </div>
+
   <script>
+    let termInstance = null;
+    let termFitAddon = null;
+    let termSocket = null;
+
+    function openTerminal(sessionName) {
+      closeTerminal();
+      const modal = document.getElementById('terminal-modal');
+      const container = document.getElementById('terminal-container');
+      const titleEl = document.getElementById('terminal-title');
+      const statusEl = document.getElementById('terminal-status');
+
+      titleEl.textContent = `SSH · ${sessionName}`;
+      statusEl.textContent = 'conectando...';
+      container.innerHTML = '';
+      modal.classList.remove('hidden');
+
+      termInstance = new Terminal({
+        cursorBlink: true,
+        fontSize: 13,
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+        theme: { background: '#0b1120', foreground: '#e2e8f0' },
+      });
+      termFitAddon = new FitAddon.FitAddon();
+      termInstance.loadAddon(termFitAddon);
+      termInstance.open(container);
+      setTimeout(() => termFitAddon && termFitAddon.fit(), 50);
+
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      termSocket = new WebSocket(`${proto}//${location.host}/ws/terminal/${encodeURIComponent(sessionName)}`);
+
+      termSocket.onopen = () => {
+        statusEl.textContent = 'conectado';
+        if (termFitAddon) {
+          termFitAddon.fit();
+          termSocket.send(JSON.stringify({ type: 'resize', cols: termInstance.cols, rows: termInstance.rows }));
+        }
+        termInstance.focus();
+      };
+
+      termSocket.onmessage = (ev) => {
+        if (termInstance) termInstance.write(ev.data);
+      };
+
+      termSocket.onclose = () => {
+        statusEl.textContent = 'desconectado';
+        if (termInstance) termInstance.write('\r\n\x1b[33m[Conexão encerrada]\x1b[0m\r\n');
+      };
+
+      termSocket.onerror = () => {
+        statusEl.textContent = 'erro na conexão';
+      };
+
+      termInstance.onData((data) => {
+        if (termSocket && termSocket.readyState === WebSocket.OPEN) {
+          termSocket.send(JSON.stringify({ type: 'input', data }));
+        }
+      });
+
+      termInstance.onResize(({ cols, rows }) => {
+        if (termSocket && termSocket.readyState === WebSocket.OPEN) {
+          termSocket.send(JSON.stringify({ type: 'resize', cols, rows }));
+        }
+      });
+    }
+
+    function closeTerminal() {
+      if (termSocket) {
+        try { termSocket.close(); } catch {}
+        termSocket = null;
+      }
+      if (termInstance) {
+        try { termInstance.dispose(); } catch {}
+        termInstance = null;
+      }
+      termFitAddon = null;
+      document.getElementById('terminal-modal').classList.add('hidden');
+    }
+
+    window.addEventListener('resize', () => {
+      if (termFitAddon && !document.getElementById('terminal-modal').classList.contains('hidden')) {
+        termFitAddon.fit();
+      }
+    });
+
     function fmtDuration(sec) {
       if (sec == null) return '--';
       sec = Math.max(0, Math.floor(sec));
@@ -205,6 +309,10 @@
               </div>
 
               <div class="flex flex-wrap items-center gap-2">
+                ${s.status === 'running' ? `<button onclick="openTerminal('${escapeHtml(s.session_name)}')"
+                  class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white">
+                  Abrir Terminal
+                </button>` : ''}
                 <button onclick="toggleKeepAlive('${escapeHtml(s.session_name)}', ${!s.keep_alive})"
                   class="px-3 py-1.5 rounded-lg text-xs font-medium border ${s.keep_alive ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300' : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'}">
                   ${s.keep_alive ? 'Desativar Keep-Alive' : 'Ativar Keep-Alive'}
@@ -236,10 +344,16 @@
               </div>
               <div class="text-xs text-slate-400 mt-1">Iniciada fora do painel (ex.: via terminal). Você pode encerrá-la por aqui.</div>
             </div>
-            <button onclick="stopSession('${escapeHtml(r.session_name)}')"
-              class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white">
-              Encerrar
-            </button>
+            <div class="flex items-center gap-2">
+              <button onclick="openTerminal('${escapeHtml(r.session_name)}')"
+                class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white">
+                Abrir Terminal
+              </button>
+              <button onclick="stopSession('${escapeHtml(r.session_name)}')"
+                class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white">
+                Encerrar
+              </button>
+            </div>
           </div>
         `);
       }
