@@ -2,9 +2,12 @@ services:
   colab-manager:
     image: ghcr.io/thalesgmartins/colab-manager:latest
     build: .
-    container_name: colab-local-ai-manager
+    container_name: colab-manager
     restart: unless-stopped
     network_mode: host
+    env_file:
+      - path: .env
+        required: false
     environment:
       - COLAB_MANAGER_ROOT=/app
       - COLAB_PRESETS_PATH=/app/presets.yaml
@@ -15,3 +18,5 @@ services:
       - ${HOME}/.ssh:/root/.ssh:ro
       - ./presets.yaml:/app/presets.yaml
       - ./data:/app/data
+      # Descomente abaixo caso utilize COLAB_AUTH_MODE=adc:
+      # - ${HOME}/.config/gcloud:/root/.config/gcloud:ro

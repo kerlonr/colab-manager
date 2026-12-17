@@ -76,3 +76,74 @@ async def test_activity_tcp_proxy_half_close_and_connection_count() -> None:
         await proxy.close()
         backend.close()
         await backend.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_activity_tcp_proxy_connect_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    orig_open = asyncio.open_connection
+
+    async def slow_open_connection(
+        host: str, port: int, **kwargs: object
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        if port == 1:
+            await asyncio.sleep(5.0)
+            raise AssertionError("unreachable")
+        return await orig_open(host, port, **kwargs)
+
+    monkeypatch.setattr(asyncio, "open_connection", slow_open_connection)
+
+    proxy = ActivityTcpProxy(
+        listen_host="127.0.0.1",
+        listen_port=0,
+        target_host="127.0.0.1",
+        target_port=1,
+        on_activity=lambda: None,
+        connect_timeout=0.05,
+    )
+    await proxy.start()
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", proxy.listen_port)
+        eof = await asyncio.wait_for(reader.read(), timeout=1.0)
+        assert eof == b""
+        writer.close()
+        await asyncio.sleep(0.02)
+        assert proxy.active_connections == 0
+    finally:
+        await proxy.close()
+
+
+@pytest.mark.asyncio
+async def test_activity_tcp_proxy_cancels_hung_sibling_after_eof() -> None:
+    async def handle_backend(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.read(1024)
+        writer.write(b"bye")
+        await writer.drain()
+        writer.close()
+
+    backend = await asyncio.start_server(handle_backend, host="127.0.0.1", port=0)
+    backend_port = backend.sockets[0].getsockname()[1]
+
+    proxy = ActivityTcpProxy(
+        listen_host="127.0.0.1",
+        listen_port=0,
+        target_host="127.0.0.1",
+        target_port=backend_port,
+        on_activity=lambda: None,
+        half_close_timeout=0.05,
+    )
+    await proxy.start()
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", proxy.listen_port)
+        writer.write(b"ping")
+        await writer.drain()
+        # Client deliberately keeps its write side open without sending EOF (dead keep-alive)
+        data = await asyncio.wait_for(reader.read(1024), timeout=1.0)
+        assert data == b"bye"
+        # Wait slightly past half_close_timeout: sibling client->remote task should be cancelled
+        await asyncio.sleep(0.15)
+        assert proxy.active_connections == 0
+        writer.close()
+    finally:
+        await proxy.close()
+        backend.close()
+        await backend.wait_closed()

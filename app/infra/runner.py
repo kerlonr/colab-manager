@@ -3,17 +3,21 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import fcntl
+import logging
 import os
 import pty
 import struct
 import subprocess
 import termios
+import threading
 import time
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol
 
 from app.domain.models import ANSI_RE
+
+logger = logging.getLogger(__name__)
 
 
 class ManagedProcess(Protocol):
@@ -139,13 +143,15 @@ class SubprocessPtyProcess:
 
         self._master_fd: int | None = master_fd
         self._loop = asyncio.get_running_loop()
+        self._loop_thread_id = threading.get_ident()
         self._queue: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._eof = False
         self._closed = False
+        self._close_lock = threading.Lock()
         self._loop.add_reader(master_fd, self._on_readable)
 
     def _on_readable(self) -> None:
-        if self._master_fd is None:
+        if self._master_fd is None or self._closed:
             return
         try:
             data = os.read(self._master_fd, 4096)
@@ -159,9 +165,36 @@ class SubprocessPtyProcess:
             self._queue.put_nowait(None)
 
     def _remove_reader(self) -> None:
-        if self._master_fd is not None:
+        fd = self._master_fd
+        if fd is not None:
             with contextlib.suppress(Exception):
-                self._loop.remove_reader(self._master_fd)
+                self._loop.remove_reader(fd)
+
+    def _remove_reader_threadsafe(self) -> None:
+        fd = self._master_fd
+        if fd is None:
+            return
+        if threading.get_ident() == self._loop_thread_id or self._loop.is_closed():
+            self._remove_reader()
+            return
+        if not self._loop.is_running():
+            self._remove_reader()
+            return
+        done = threading.Event()
+
+        def _cleanup() -> None:
+            try:
+                self._loop.remove_reader(fd)
+            except Exception:
+                pass
+            finally:
+                done.set()
+
+        try:
+            self._loop.call_soon_threadsafe(_cleanup)
+            done.wait(timeout=0.5)
+        except RuntimeError:
+            pass
 
     async def read(self, n: int = 4096) -> bytes:
         del n
@@ -174,50 +207,86 @@ class SubprocessPtyProcess:
         return chunk
 
     async def write(self, data: bytes) -> None:
-        if self._master_fd is None or not data:
+        fd = self._master_fd
+        if fd is None or self._closed or not data:
             return
-        os.write(self._master_fd, data)
+        try:
+            os.write(fd, data)
+        except BlockingIOError:
+            logger.debug("PTY write buffer full; skipping write")
+        except OSError as exc:
+            logger.debug("PTY write failed: %s", exc)
 
     def resize(self, cols: int, rows: int) -> None:
-        if self._master_fd is None:
+        fd = self._master_fd
+        if fd is None or self._closed:
             return
-        safe_cols = max(20, int(cols))
-        safe_rows = max(5, int(rows))
+        safe_cols = max(10, min(500, int(cols)))
+        safe_rows = max(5, min(500, int(rows)))
         winsize = struct.pack("HHHH", safe_rows, safe_cols, 0, 0)
-        fcntl.ioctl(self._master_fd, termios.TIOCSWINSZ, winsize)
+        try:
+            fcntl.ioctl(fd, termios.TIOCSWINSZ, winsize)
+        except OSError as exc:
+            logger.debug("PTY resize failed: %s", exc)
 
     def poll(self) -> int | None:
         return self._proc.poll()
 
     def terminate(self) -> None:
-        self._proc.terminate()
+        with contextlib.suppress(ProcessLookupError, OSError):
+            self._proc.terminate()
 
     def kill(self) -> None:
-        self._proc.kill()
+        with contextlib.suppress(ProcessLookupError, OSError):
+            self._proc.kill()
 
     async def wait(self) -> int:
         return await asyncio.to_thread(self._proc.wait)
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        self._remove_reader()
+        with self._close_lock:
+            if self._closed:
+                return
+            self._closed = True
+        self._remove_reader_threadsafe()
         if self._proc.poll() is None:
-            self._proc.terminate()
+            with contextlib.suppress(ProcessLookupError, OSError):
+                self._proc.terminate()
             try:
                 self._proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
-                self._proc.kill()
-                self._proc.wait(timeout=2)
-        if self._master_fd is not None:
-            with contextlib.suppress(OSError):
-                os.close(self._master_fd)
+                with contextlib.suppress(ProcessLookupError, OSError):
+                    self._proc.kill()
+                with contextlib.suppress(subprocess.TimeoutExpired, OSError):
+                    self._proc.wait(timeout=2)
+        fd = self._master_fd
+        if fd is not None:
             self._master_fd = None
+            with contextlib.suppress(OSError):
+                os.close(fd)
 
 
 def _is_progress_line(text: str) -> bool:
     return ("pulling " in text and "%" in text) or text.startswith("###")
+
+
+async def _terminate_subprocess(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is not None:
+        return
+    with contextlib.suppress(ProcessLookupError):
+        proc.terminate()
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=2.0)
+    except TimeoutError:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        with contextlib.suppress(TimeoutError, ProcessLookupError):
+            await asyncio.wait_for(proc.wait(), timeout=2.0)
+    except asyncio.CancelledError:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        with contextlib.suppress(BaseException):
+            await proc.wait()
 
 
 class SubprocessCommandRunner:
@@ -245,9 +314,14 @@ class SubprocessCommandRunner:
                 timeout=timeout,
             )
         except TimeoutError:
-            proc.kill()
-            await proc.wait()
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            with contextlib.suppress(TimeoutError, ProcessLookupError):
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
             return 124, "", f"Timeout after {timeout}s"
+        except asyncio.CancelledError:
+            await _terminate_subprocess(proc)
+            raise
 
         return (
             proc.returncode or 0,
@@ -271,11 +345,6 @@ class SubprocessCommandRunner:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        if stdin_text is not None and proc.stdin is not None:
-            proc.stdin.write(stdin_text.encode("utf-8"))
-            await proc.stdin.drain()
-            proc.stdin.close()
-
         tail: deque[str] = deque(maxlen=40)
         last_progress_ts = 0.0
 
@@ -317,14 +386,23 @@ class SubprocessCommandRunner:
                     on_line(text)
 
         try:
+            if stdin_text is not None and proc.stdin is not None:
+                proc.stdin.write(stdin_text.encode("utf-8"))
+                await proc.stdin.drain()
+                proc.stdin.close()
             await asyncio.wait_for(
                 asyncio.gather(_reader(), proc.wait()),
                 timeout=timeout,
             )
         except TimeoutError:
-            proc.kill()
-            await proc.wait()
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            with contextlib.suppress(TimeoutError, ProcessLookupError):
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
             return 124, f"Timeout after {timeout}s"
+        except asyncio.CancelledError:
+            await _terminate_subprocess(proc)
+            raise
 
         return proc.returncode or 0, "\n".join(tail)
 

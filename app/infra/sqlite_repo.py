@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import time
 from pathlib import Path
@@ -16,14 +17,15 @@ class SQLiteRepository:
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=5.0)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA synchronous=NORMAL")
         return conn
 
     def init_db(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("PRAGMA journal_mode=WAL")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS session_history (
@@ -77,7 +79,7 @@ class SQLiteRepository:
         rate_per_hour: float = 0.0,
     ) -> int:
         now = time.time()
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             cur = conn.execute(
                 """
                 INSERT INTO session_history (
@@ -91,7 +93,7 @@ class SQLiteRepository:
             return int(cur.lastrowid)
 
     def update_session_rate(self, record_id: int, rate_per_hour: float) -> None:
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             conn.execute(
                 "UPDATE session_history SET rate_per_hour = ? WHERE id = ?",
                 (rate_per_hour, record_id),
@@ -106,7 +108,7 @@ class SQLiteRepository:
         rate_per_hour: float = 0.0,
     ) -> None:
         now = time.time()
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             if record_id is not None:
                 row = conn.execute(
                     "SELECT started_at, rate_per_hour FROM session_history WHERE id = ?",
@@ -154,7 +156,7 @@ class SQLiteRepository:
     ) -> int:
         now = time.time()
         closed = 0
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             rows = conn.execute(
                 "SELECT id, session_name, started_at, rate_per_hour "
                 "FROM session_history WHERE status = 'running'"
@@ -179,7 +181,7 @@ class SQLiteRepository:
         return closed
 
     def list_history(self, limit: int = 30) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
                 """
@@ -192,7 +194,7 @@ class SQLiteRepository:
             return [dict(r) for r in rows]
 
     def get_total_estimated_units(self) -> float:
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT COALESCE(SUM(estimated_units), 0.0) "
                 "FROM session_history WHERE status = 'stopped'"
@@ -201,7 +203,7 @@ class SQLiteRepository:
 
     def save_managed_session(self, session: ManagedSession) -> None:
         now = time.time()
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             conn.execute(
                 """
                 INSERT INTO managed_sessions (
@@ -258,7 +260,7 @@ class SQLiteRepository:
             conn.commit()
 
     def delete_managed_session(self, session_name: str) -> None:
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             conn.execute(
                 "DELETE FROM managed_sessions WHERE session_name = ?",
                 (session_name,),
@@ -266,7 +268,7 @@ class SQLiteRepository:
             conn.commit()
 
     def list_managed_sessions(self) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute("SELECT * FROM managed_sessions ORDER BY started_at ASC").fetchall()
             return [dict(r) for r in rows]

@@ -89,6 +89,27 @@ class OllamaHealthResult:
         }
 
 
+@dataclass(frozen=True)
+class ColabAuthStatus:
+    """Snapshot of Colab CLI and SSH authentication readiness."""
+
+    status: str = "unknown"
+    auth_mode: str = "oauth2"
+    ssh_key_found: bool = True
+    detail: str = ""
+    checked_at: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize the Colab auth status snapshot to a JSON-compatible dict."""
+        return {
+            "status": self.status,
+            "auth_mode": self.auth_mode,
+            "ssh_key_found": self.ssh_key_found,
+            "detail": self.detail,
+            "checked_at": self.checked_at,
+        }
+
+
 @dataclass
 class ManagedSession:
     session_name: str

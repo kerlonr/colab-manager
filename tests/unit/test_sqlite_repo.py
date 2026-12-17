@@ -4,6 +4,8 @@ import sqlite3
 import time
 from pathlib import Path
 
+import pytest
+
 from app.domain.models import ManagedSession
 from app.infra.sqlite_repo import SQLiteRepository
 
@@ -17,13 +19,13 @@ def test_sqlite_wal_history_and_managed_sessions(tmp_path: Path) -> None:
         mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
         assert str(mode).lower() == "wal"
 
-    rec_id = repo.record_session_start("midas", "midas-batch-l4", "L4", 2.73)
+    rec_id = repo.record_session_start("worker", "ollama-l4-batch", "L4", 2.73)
     repo.update_session_rate(rec_id, 3.0)
 
     sess = ManagedSession(
-        session_name="midas",
-        preset_id="midas-batch-l4",
-        preset_name="Midas Batch",
+        session_name="worker",
+        preset_id="ollama-l4-batch",
+        preset_name="Batch L4",
         gpu="L4",
         status="running",
         stage="ready",
@@ -39,17 +41,17 @@ def test_sqlite_wal_history_and_managed_sessions(tmp_path: Path) -> None:
     repo.save_managed_session(sess)
     rows = repo.list_managed_sessions()
     assert len(rows) == 1
-    assert rows[0]["session_name"] == "midas"
+    assert rows[0]["session_name"] == "worker"
     assert rows[0]["max_runtime_min"] == 120
 
-    repo.record_session_end(rec_id, "midas", "manual", 3.0)
+    repo.record_session_end(rec_id, "worker", "manual", 3.0)
     history = repo.list_history(limit=10)
     assert len(history) == 1
     assert history[0]["status"] == "stopped"
     assert history[0]["stop_reason"] == "manual"
     assert repo.get_total_estimated_units() >= 0.0
 
-    repo.delete_managed_session("midas")
+    repo.delete_managed_session("worker")
     assert repo.list_managed_sessions() == []
 
 
@@ -67,3 +69,39 @@ def test_close_orphan_history_records(tmp_path: Path) -> None:
     assert by_name["orphan-a"]["status"] == "stopped"
     assert by_name["orphan-a"]["stop_reason"] == "orphan_recovery"
     assert by_name["alive-b"]["status"] == "running"
+
+
+def test_sqlite_connections_are_deterministically_closed(tmp_path: Path) -> None:
+    repo = SQLiteRepository(tmp_path / "closing.db")
+    opened: list[sqlite3.Connection] = []
+    orig_connect = repo._connect
+
+    def tracked_connect() -> sqlite3.Connection:
+        conn = orig_connect()
+        opened.append(conn)
+        return conn
+
+    repo._connect = tracked_connect  # type: ignore[method-assign]
+
+    repo.init_db()
+    rec_id = repo.record_session_start("s1", None, "L4", 2.0)
+    repo.update_session_rate(rec_id, 2.5)
+    sess = ManagedSession(
+        session_name="s1",
+        preset_id=None,
+        preset_name="Custom",
+        gpu="L4",
+        db_record_id=rec_id,
+    )
+    repo.save_managed_session(sess)
+    assert len(repo.list_managed_sessions()) == 1
+    repo.record_session_end(rec_id, "s1", "manual", 2.5)
+    assert len(repo.list_history()) == 1
+    assert repo.get_total_estimated_units() >= 0.0
+    assert repo.close_orphan_history_records(set()) == 0
+    repo.delete_managed_session("s1")
+
+    assert len(opened) == 10
+    for conn in opened:
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            conn.execute("SELECT 1")

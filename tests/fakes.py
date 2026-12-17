@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from app.domain.models import OllamaHealthResult, RemoteSession, UsageSnapshot
+from app.infra.colab_client import ColabCliError
 
 
 class FakeManagedProcess:
@@ -189,6 +191,13 @@ class FakeColabClient:
     fail_bootstrap: tuple[int, str] | None = None
     fail_tunnel_on_start: bool = False
     fail_exec: tuple[int, str] | None = None
+    fail_list_sessions: str | None = None
+    fail_stop: tuple[int, str] | None = None
+    remove_remote_on_fail_stop: bool = False
+    fail_logout: tuple[int, str] | None = None
+    auth_mode: str = "oauth2"
+    ssh_key_found: bool = True
+    logout_calls: int = 0
     create_delay_sec: float = 0.0
     bootstrap_delay_sec: float = 0.0
     backend_port: int | None = None
@@ -198,7 +207,61 @@ class FakeColabClient:
         return self.usage
 
     async def list_sessions(self) -> list[RemoteSession]:
+        if self.fail_list_sessions is not None:
+            raise ColabCliError(self.fail_list_sessions)
         return list(self.remote_sessions.values())
+
+    async def logout(self) -> tuple[int, str]:
+        self.logout_calls += 1
+        if self.fail_logout is not None:
+            return self.fail_logout
+        self.usage = UsageSnapshot(
+            updated_at=time.time(),
+            error="Not authenticated. Run colab login.",
+        )
+        return 0, "Logged out."
+
+    def classify_auth_status(self, usage: UsageSnapshot) -> dict[str, Any]:
+        if usage.error:
+            err = usage.error.strip()
+            err_low = err.lower()
+            expired_kw = ("expired", "refresh", "invalid_grant", "revoked")
+            missing_kw = (
+                "not authenticated",
+                "not logged in",
+                "login",
+                "credentials",
+                "missing",
+                "no token",
+                "unauthorized",
+            )
+            if any(kw in err_low for kw in expired_kw):
+                status = "expired"
+            elif any(kw in err_low for kw in missing_kw):
+                status = "missing"
+            elif "token" in err_low:
+                status = "expired"
+            else:
+                status = "error"
+            return {
+                "status": status,
+                "auth_mode": self.auth_mode,
+                "ssh_key_found": self.ssh_key_found,
+                "detail": err,
+            }
+        if not self.ssh_key_found:
+            return {
+                "status": "ssh_missing",
+                "auth_mode": self.auth_mode,
+                "ssh_key_found": False,
+                "detail": "SSH key not found.",
+            }
+        return {
+            "status": "ok",
+            "auth_mode": self.auth_mode,
+            "ssh_key_found": True,
+            "detail": "Autenticacao Colab e chave SSH OK.",
+        }
 
     async def create_session(
         self,
@@ -240,6 +303,10 @@ class FakeColabClient:
     ) -> tuple[int, str, str]:
         del timeout
         self.stop_calls.append(session_name)
+        if self.fail_stop is not None:
+            if self.remove_remote_on_fail_stop:
+                self.remote_sessions.pop(session_name, None)
+            return self.fail_stop[0], "", self.fail_stop[1]
         self.remote_sessions.pop(session_name, None)
         return 0, f"Stopped {session_name}", ""
 

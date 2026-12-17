@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -20,13 +21,90 @@ def test_settings_from_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     assert cfg.data_dir == tmp_path / "data"
     assert cfg.db_path == tmp_path / "data" / "manager.db"
     assert cfg.api_key == "my-secret"
+    assert cfg.api_keys == {"default": "my-secret"}
+    assert cfg.auth_enabled is True
+    assert cfg.google_oauth_enabled is False
+    assert cfg.colab_auth_mode == "oauth2"
+    assert cfg.session_ttl_sec == 86400
     assert cfg.default_ready_timeout_sec == 300
+
+
+def test_settings_multiple_api_keys_and_oauth_from_env(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("COLAB_MANAGER_ROOT", str(tmp_path))
+    monkeypatch.setenv("COLAB_MANAGER_API_KEY", "legacy-key")
+    monkeypatch.setenv(
+        "COLAB_MANAGER_API_KEYS",
+        "  worker : sec-worker , maestri:sec:with:colons , malformed , :no_name , no_secret: , ",
+    )
+    monkeypatch.setenv("COLAB_SESSION_SECRET", "  super-session-secret  ")
+    monkeypatch.setenv("COLAB_SESSION_TTL_SEC", "3600")
+    monkeypatch.setenv("COLAB_AUTH_MODE", " ADC ")
+    monkeypatch.setenv("COLAB_GOOGLE_CLIENT_ID", "  cid-123  ")
+    monkeypatch.setenv("COLAB_GOOGLE_CLIENT_SECRET", "  csec-456  ")
+    monkeypatch.setenv("COLAB_GOOGLE_REDIRECT_URI", " https://colab.local/auth/callback ")
+    monkeypatch.setenv(
+        "COLAB_ALLOWED_EMAILS", " Alice@Example.com , bob@example.com, alice@example.com "
+    )
+
+    cfg = Settings.from_env()
+    assert cfg.api_key == "legacy-key"
+    assert cfg.api_keys == {
+        "default": "legacy-key",
+        "worker": "sec-worker",
+        "maestri": "sec:with:colons",
+    }
+    assert cfg.session_secret == "super-session-secret"
+    assert cfg.session_ttl_sec == 3600
+    assert cfg.colab_auth_mode == "adc"
+    assert cfg.google_client_id == "cid-123"
+    assert cfg.google_client_secret == "csec-456"
+    assert cfg.google_redirect_uri == "https://colab.local/auth/callback"
+    assert cfg.allowed_emails == ("alice@example.com", "bob@example.com")
+    assert cfg.google_oauth_enabled is True
+    assert cfg.auth_enabled is True
+
+
+def test_settings_auth_enabled_google_only_and_invalid_auth_mode(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("COLAB_MANAGER_ROOT", str(tmp_path))
+    monkeypatch.delenv("COLAB_MANAGER_API_KEY", raising=False)
+    monkeypatch.delenv("COLAB_MANAGER_API_KEYS", raising=False)
+    monkeypatch.setenv("COLAB_GOOGLE_CLIENT_ID", "cid-only")
+    monkeypatch.delenv("COLAB_GOOGLE_CLIENT_SECRET", raising=False)
+
+    partial_oauth = Settings.from_env()
+    assert partial_oauth.google_oauth_enabled is False
+    assert partial_oauth.auth_enabled is False
+
+    monkeypatch.setenv("COLAB_GOOGLE_CLIENT_SECRET", "csec-ok")
+    full_oauth = Settings.from_env()
+    assert full_oauth.google_oauth_enabled is True
+    assert full_oauth.auth_enabled is True
+
+    monkeypatch.setenv("COLAB_AUTH_MODE", "kerberos")
+    with pytest.raises(ValueError, match="colab_auth_mode"):
+        Settings.from_env()
+
+    with pytest.raises(ValueError, match="colab_auth_mode"):
+        Settings(
+            root_dir=tmp_path,
+            presets_path=tmp_path / "presets.yaml",
+            data_dir=tmp_path / "data",
+            db_path=tmp_path / "data" / "manager.db",
+            static_dir=tmp_path / "static",
+            colab_auth_mode="invalid-mode",
+        )
 
 
 def test_preset_config_validation_and_gpu_normalization() -> None:
     preset = PresetConfig(
         name="My Preset",
-        session="midas_batch-01",
+        session="worker_batch-01",
         gpu="l4",
         ollama_model="qwen3-coder:30b",
     )
@@ -61,33 +139,67 @@ def test_presets_store_atomic_crud(tmp_path: Path) -> None:
     assert store.load_raw() == "presets: {}\n"
 
     p1 = PresetConfig(
-        name="Midas",
-        session="midas",
+        name="Worker",
+        session="worker",
         gpu="L4",
         max_runtime_min=120,
         ollama_model="qwen3:14b",
     )
-    presets = store.upsert("midas-batch-l4", p1)
-    assert "midas-batch-l4" in presets
-    assert presets["midas-batch-l4"].max_runtime_min == 120
+    presets = store.upsert("ollama-l4-batch", p1)
+    assert "ollama-l4-batch" in presets
+    assert presets["ollama-l4-batch"].max_runtime_min == 120
 
     # Invalid save_raw must not corrupt existing presets.yaml
     with pytest.raises(ValidationError):
         store.save_raw("presets:\n  bad:\n    session: 'invalid space'\n")
-    assert "midas-batch-l4" in store.load()
+    assert "ollama-l4-batch" in store.load()
 
     # No leftover temp files in directory
     leftovers = [p.name for p in tmp_path.iterdir() if p.name.startswith(".presets-")]
     assert leftovers == []
 
-    remaining = store.delete("midas-batch-l4")
+    remaining = store.delete("ollama-l4-batch")
     assert remaining == {}
 
 
-def test_repo_presets_yaml_has_midas_max_runtime() -> None:
+def test_presets_store_concurrent_writes_preserve_all_updates(tmp_path: Path) -> None:
+    store = PresetsStore(tmp_path / "presets.yaml")
+    total = 20
+
+    def _write_one(idx: int) -> None:
+        preset = PresetConfig(
+            name=f"Preset {idx}",
+            session=f"sess_{idx}",
+            gpu="T4",
+        )
+        store.upsert(f"preset-{idx}", preset)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(_write_one, range(total)))
+
+    loaded = store.load()
+    assert len(loaded) == total
+    for idx in range(total):
+        assert f"preset-{idx}" in loaded
+        assert loaded[f"preset-{idx}"].session == f"sess_{idx}"
+
+    def _delete_even(idx: int) -> None:
+        if idx % 2 == 0:
+            store.delete(f"preset-{idx}")
+        else:
+            store.load()
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(_delete_even, range(total)))
+
+    remaining = store.load()
+    assert sorted(remaining.keys()) == sorted(f"preset-{i}" for i in range(1, total, 2))
+
+
+def test_repo_presets_yaml_loads_valid_presets() -> None:
     repo_presets = Path(__file__).resolve().parents[2] / "presets.yaml"
     presets = PresetsStore(repo_presets).load()
-    assert presets["midas-batch-l4"].max_runtime_min == 120
-    assert presets["ollama-l4-coder"].max_runtime_min == 0
-    assert presets["ollama-t4-economico"].max_runtime_min == 0
-    assert presets["sandbox-cpu"].max_runtime_min == 0
+    assert presets["ollama-l4-batch"].max_runtime_min == 180
+    assert presets["ollama-t4-interactive"].max_runtime_min == 240
+    assert presets["cpu-shell"].max_runtime_min == 120
+    assert presets["cpu-shell"].gpu == "none"

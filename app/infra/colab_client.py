@@ -9,10 +9,15 @@ import shutil
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from app.domain.models import ANSI_RE, RemoteSession, UsageSnapshot
 from app.infra.runner import CommandRunner, ManagedProcess
+
+
+class ColabCliError(RuntimeError):
+    """Raised when a `colab` CLI invocation fails unexpectedly."""
+
 
 USAGE_BALANCE_RE = re.compile(r"Current balance:\s*([0-9]+(?:\.[0-9]+)?)")
 USAGE_RATE_RE = re.compile(r"Usage rate:\s*([0-9]+(?:\.[0-9]+)?)/hr")
@@ -85,6 +90,7 @@ def build_bootstrap_script(
     ollama_model: str = "",
     ollama_context_length: int = 32768,
     custom_script: str = "",
+    remote_port: int = 11434,
 ) -> str:
     """Build the remote bash bootstrap script safely quoting user-controlled values."""
     parts: list[str] = ["set -euo pipefail"]
@@ -100,40 +106,44 @@ def build_bootstrap_script(
         )
         quoted_payload = shlex.quote(warmup_payload)
         ctx = max(2048, int(ollama_context_length))
-        parts.append(
-            "\n".join(
-                [
-                    'echo "[bootstrap] Verificando Ollama..."',
-                    "if ! command -v ollama >/dev/null 2>&1; then",
-                    '  echo "[bootstrap] Instalando zstd e Ollama..."',
-                    "  apt-get update -qq && apt-get install -y -qq zstd",
-                    "  curl -fsSL https://ollama.com/install.sh | sh",
-                    "fi",
-                    "if ! pgrep -x ollama >/dev/null 2>&1; then",
-                    f'  echo "[bootstrap] Iniciando servidor Ollama (ctx={ctx})..."',
-                    (
-                        f"  OLLAMA_CONTEXT_LENGTH={ctx} OLLAMA_KEEP_ALIVE=-1 "
-                        "setsid ollama serve >/tmp/ollama.log 2>&1 </dev/null &"
-                    ),
-                    "  for _ in $(seq 1 15); do",
-                    "    if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then",
-                    "      break",
-                    "    fi",
-                    "    sleep 1",
-                    "  done",
-                    "fi",
-                    f'echo "[bootstrap] Baixando modelo "{quoted_model}"..."',
-                    f"ollama pull {quoted_model}",
-                    'echo "[bootstrap] Pré-carregando modelo na GPU (warmup)..."',
-                    (
-                        "curl -fsS http://127.0.0.1:11434/v1/chat/completions "
-                        "-H 'Content-Type: application/json' "
-                        f"-d {quoted_payload} >/dev/null"
-                    ),
-                    'echo "[bootstrap] Modelo pronto na GPU!"',
-                ]
-            )
+        port = int(remote_port)
+        if port <= 0 or port > 65535:
+            port = 11434
+        ollama_lines: list[str] = ['echo "[bootstrap] Verificando Ollama..."']
+        if port != 11434:
+            ollama_lines.append(f"export OLLAMA_HOST=127.0.0.1:{port}")
+        ollama_lines.extend(
+            [
+                "if ! command -v ollama >/dev/null 2>&1; then",
+                '  echo "[bootstrap] Instalando zstd e Ollama..."',
+                "  apt-get update -qq && apt-get install -y -qq zstd",
+                "  curl -fsSL https://ollama.com/install.sh | sh",
+                "fi",
+                "if ! pgrep -x ollama >/dev/null 2>&1; then",
+                f'  echo "[bootstrap] Iniciando servidor Ollama (ctx={ctx})..."',
+                (
+                    f"  OLLAMA_CONTEXT_LENGTH={ctx} OLLAMA_KEEP_ALIVE=-1 "
+                    "setsid ollama serve >/tmp/ollama.log 2>&1 </dev/null &"
+                ),
+                "  for _ in $(seq 1 15); do",
+                f"    if curl -fsS http://127.0.0.1:{port}/api/tags >/dev/null 2>&1; then",
+                "      break",
+                "    fi",
+                "    sleep 1",
+                "  done",
+                "fi",
+                f'echo "[bootstrap] Baixando modelo "{quoted_model}"..."',
+                f"ollama pull {quoted_model}",
+                'echo "[bootstrap] Pré-carregando modelo na GPU (warmup)..."',
+                (
+                    f"curl -fsS http://127.0.0.1:{port}/v1/chat/completions "
+                    "-H 'Content-Type: application/json' "
+                    f"-d {quoted_payload} >/dev/null"
+                ),
+                'echo "[bootstrap] Modelo pronto na GPU!"',
+            ]
         )
+        parts.append("\n".join(ollama_lines))
 
     if custom_script.strip():
         parts.append(custom_script.strip())
@@ -196,6 +206,10 @@ class ColabClient(Protocol):
 
     def build_terminal_cmd(self, session_name: str, force: bool = False) -> list[str]: ...
 
+    async def logout(self) -> tuple[int, str]: ...
+
+    def classify_auth_status(self, usage: UsageSnapshot) -> dict[str, Any]: ...
+
 
 class CliColabClient:
     """ColabClient backed by the `colab` CLI and OpenSSH."""
@@ -206,10 +220,17 @@ class CliColabClient:
         *,
         colab_bin: str = "",
         control_socket_dir: Path = Path("/tmp"),
+        auth_mode: str = "oauth2",
     ) -> None:
         self.runner = runner
         self.colab_bin = find_colab_bin(colab_bin)
         self.control_socket_dir = control_socket_dir
+        self.auth_mode = auth_mode.strip() or "oauth2"
+
+    def _auth_args(self) -> list[str]:
+        if self.auth_mode != "oauth2":
+            return ["--auth", self.auth_mode]
+        return []
 
     def _ssh_control_path(self, session_name: str) -> str:
         safe = re.sub(r"[^a-zA-Z0-9_-]", "_", session_name)
@@ -217,8 +238,9 @@ class CliColabClient:
 
     def _ssh_base_args(self, session_name: str, *, force: bool = False) -> list[str]:
         force_flag = " --force" if force else ""
+        auth_flag = f" --auth {shlex.quote(self.auth_mode)}" if self._auth_args() else ""
         proxy_cmd = (
-            f"{shlex.quote(self.colab_bin)} ssh --proxy-mode{force_flag} "
+            f"{shlex.quote(self.colab_bin)}{auth_flag} ssh --proxy-mode{force_flag} "
             f"-s {shlex.quote(session_name)}"
         )
         args = [
@@ -257,7 +279,10 @@ class CliColabClient:
         ]
 
     async def get_usage(self) -> UsageSnapshot:
-        rc, out, err = await self.runner.run([self.colab_bin, "usage"], timeout=20.0)
+        rc, out, err = await self.runner.run(
+            [self.colab_bin, *self._auth_args(), "usage"],
+            timeout=20.0,
+        )
         if rc == 0:
             return parse_colab_usage(out)
         return UsageSnapshot(
@@ -266,10 +291,70 @@ class CliColabClient:
         )
 
     async def list_sessions(self) -> list[RemoteSession]:
-        rc, out, _ = await self.runner.run([self.colab_bin, "status"], timeout=20.0)
+        rc, out, err = await self.runner.run(
+            [self.colab_bin, *self._auth_args(), "status"],
+            timeout=20.0,
+        )
         if rc != 0:
-            return []
+            err_msg = (err or out).strip() or f"colab status failed (rc={rc})"
+            raise ColabCliError(err_msg)
         return parse_colab_status(out)
+
+    async def logout(self) -> tuple[int, str]:
+        rc, out, err = await self.runner.run(
+            [self.colab_bin, *self._auth_args(), "logout"],
+            timeout=20.0,
+        )
+        if rc == 0:
+            return rc, (out or err).strip() or "Logged out."
+        return rc, (err or out).strip() or f"colab logout failed (rc={rc})"
+
+    def classify_auth_status(self, usage: UsageSnapshot) -> dict[str, Any]:
+        """Classify Colab CLI and SSH authentication health from a UsageSnapshot."""
+        ssh_key = find_ssh_identity()
+        ssh_key_found = ssh_key is not None
+        if usage.error:
+            err = usage.error.strip()
+            err_low = err.lower()
+            expired_kw = ("expired", "refresh", "invalid_grant", "revoked")
+            missing_kw = (
+                "not authenticated",
+                "not logged in",
+                "login",
+                "credentials",
+                "missing",
+                "no token",
+                "unauthorized",
+            )
+            if any(kw in err_low for kw in expired_kw):
+                status = "expired"
+            elif any(kw in err_low for kw in missing_kw):
+                status = "missing"
+            elif "token" in err_low:
+                status = "expired"
+            else:
+                status = "error"
+            return {
+                "status": status,
+                "auth_mode": self.auth_mode,
+                "ssh_key_found": ssh_key_found,
+                "detail": err,
+            }
+
+        if not ssh_key_found:
+            return {
+                "status": "ssh_missing",
+                "auth_mode": self.auth_mode,
+                "ssh_key_found": False,
+                "detail": "Nenhuma chave SSH encontrada em ~/.ssh (id_ed25519, id_ecdsa, id_rsa).",
+            }
+
+        return {
+            "status": "ok",
+            "auth_mode": self.auth_mode,
+            "ssh_key_found": True,
+            "detail": "Autenticacao Colab e chave SSH OK.",
+        }
 
     async def create_session(
         self,
@@ -280,7 +365,7 @@ class CliColabClient:
         on_log: Callable[[str], None],
         timeout: float = 180.0,
     ) -> tuple[int, str]:
-        args = [self.colab_bin, "new", "-s", session_name]
+        args = [self.colab_bin, *self._auth_args(), "new", "-s", session_name]
         if gpu and gpu.lower() != "none":
             args.extend(["--gpu", gpu.upper()])
         if high_mem:
@@ -295,7 +380,7 @@ class CliColabClient:
         timeout: float = 30.0,
     ) -> tuple[int, str, str]:
         return await self.runner.run(
-            [self.colab_bin, "stop", "-s", session_name],
+            [self.colab_bin, *self._auth_args(), "stop", "-s", session_name],
             timeout=timeout,
         )
 
@@ -307,7 +392,7 @@ class CliColabClient:
         timeout: float = 20.0,
     ) -> tuple[int, str, str]:
         return await self.runner.run(
-            [self.colab_bin, "exec", "-s", session_name],
+            [self.colab_bin, *self._auth_args(), "exec", "-s", session_name],
             stdin_text=code,
             timeout=timeout,
         )

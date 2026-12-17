@@ -1,15 +1,15 @@
-# colab-manager (v0.1.0)
+# colab-manager
 
-Gerenciador Web, API HTTP e conjunto de scripts para transformar uma GPU do **Google Colab** (via [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli)) em um servidor **Ollama / OpenAI-compatible** acessível localmente através de túnel SSH seguro — com auto-stop por inatividade, keep-alive, terminal PTY no navegador e histórico de consumo em SQLite.
+Serviço standalone com Painel Web, API HTTP/WebSocket e scripts CLI para transformar runtimes do **Google Colab** (via [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli)) em servidores **Ollama / OpenAI-compatible** ou ambientes **SSH** acessíveis localmente por túnel seguro — com auto-stop por inatividade, keep-alive configurável, terminal PTY no navegador e histórico de consumo em SQLite.
 
 ```text
-Sua Máquina (Midas / Maestri / OpenCode / SDKs)
-   └── http://localhost:11434/v1
+Aplicação Cliente (Python / Agentes / OpenCode / curl / SDKs OpenAI)
+   └── http://localhost:11434/v1  (ou porta definida no preset)
           ▲
           │  Túnel SSH (colab ssh --proxy-mode) + Proxy TCP com touch()
           ▼
 VM Google Colab (GPU T4 / L4 / G4 / A100 / H100 / CPU)
-   └── Ollama (127.0.0.1:11434)
+   └── Ollama (127.0.0.1:11434) ou Shell SSH
 ```
 
 ---
@@ -19,92 +19,134 @@ VM Google Colab (GPU T4 / L4 / G4 / A100 / H100 / CPU)
 A interface web (`app/web/static/`) oferece 4 abas:
 
 * **Dashboard:**
-  * KPIs em tempo real (saldo de Compute Units, taxa `/hr`, sessões ativas e gasto acumulado no histórico).
-  * Indicador SSE ao vivo (`#sse-pill`) com atualização granular sem flicker (preserva seleção e scroll dos logs, além de não sobrescrever `<select>` em foco).
-  * **Stepper visual de 5 etapas** (`1. VM Colab` → `2. Bootstrap` → `3. Túnel` → `4. Healthcheck` → `5. Pronto`), destacando `failed_stage` em vermelho em caso de erro.
-  * Controles por sessão: **Terminal Web (`xterm.js`)** com `Ctrl+Shift+C`/`Ctrl+Shift+V`, maximizar, atalhos rápidos (`nvidia-smi`, `ollama ps`, `ollama list`, `tail -n 40 /tmp/ollama.log`, `df -h /content`, `clear`), `Reconectar` e `Reconectar (--force)`, ajuste de auto-stop, toggle de keep-alive e encerramento.
+  * KPIs em tempo real (saldo de Compute Units, taxa `/hr`, sessões ativas, status de autenticação do Colab e gasto acumulado no histórico).
+  * Indicador SSE ao vivo (`#sse-pill`) com atualização granular sem flicker (preserva seleção, foco e scroll).
+  * **Stepper visual de 5 etapas** (`1. VM Colab` → `2. Bootstrap` → `3. Túnel` → `4. Healthcheck` → `5. Pronto`), destacando `failed_stage` em caso de falha.
+  * Controles por sessão: **Terminal Web (`xterm.js`)** com `Ctrl+Shift+C`/`Ctrl+Shift+V`, atalhos rápidos (`nvidia-smi`, `ollama ps`, `ollama list`, `tail -n 40 /tmp/ollama.log`, `df -h /content`, `clear`), `Reconectar`, `Reconectar (--force)`, ajuste de auto-stop, toggle de keep-alive e encerramento.
 * **Presets:**
-  * Editor visual completo (GPUs `L4`, `T4`, `G4`, `A100`, `H100`, `none`, `local_port`/`remote_port` separados, `keep_alive_interval_min`, `max_runtime_min`, validação de slug).
-  * Editor YAML direto (`presets.yaml`) com indicador de alterações não salvas, erro inline HTTP 400 e atalho `Ctrl+S` para salvar.
+  * Editor visual completo (GPUs `L4`, `T4`, `G4`, `A100`, `H100`, `none`, `local_port`/`remote_port`, `keep_alive_interval_min`, `max_runtime_min`, `ready_timeout_sec`, validação de slug).
+  * Editor YAML direto (`presets.yaml`) com validação inline (HTTP 400 em caso de erro) e atalho `Ctrl+S` para salvar.
 * **Histórico:**
-  * Tabela persistida em SQLite (`data/manager.db`) com duração, taxa/hr, unidades estimadas e motivo de encerramento.
+  * Tabela persistida em SQLite (`data/manager.db`) com duração, taxa `/hr`, unidades estimadas e motivo de encerramento.
 * **Integrações & API:**
-  * Seletor de preset com snippets prontos para copiar para **Midas** (`POST /api/presets/{id}/start?wait=true`), **Maestri / OpenCode** e **`curl`**, além da tabela completa de endpoints.
-* **Autenticação opcional:**
-  * Se `COLAB_MANAGER_API_KEY` estiver configurada no servidor e a API responder `401`, a interface solicita a chave e a armazena em `localStorage`.
+  * Seletor de preset com snippets prontos para **Python (`OpenAI` + `httpx`)**, **OpenCode / SDKs OpenAI-compatible** e **`curl`**, além da referência dos endpoints.
 
 ---
 
-## 2. Docker & Desenvolvimento Local
+## 2. Dois Planos de Autenticação
 
-### Produção / Uso padrão (GHCR ou build local)
+O `colab-manager` separa explicitamente **quem pode controlar o gerenciador** de **como o gerenciador se autentica no Google Colab**:
+
+### Plano 1: Acesso ao `colab-manager` (Painel Web e API)
+
+1. **Painel Web (acesso humano):**
+   * Sessão mantida via **cookie `HttpOnly` assinado com HMAC** (`COLAB_SESSION_SECRET`, expiração configurável via `COLAB_SESSION_TTL_SEC`, padrão `86400`s).
+   * Pode autenticar informando uma chave de API válida no login do painel ou via **Google OAuth2 opcional** (`COLAB_GOOGLE_CLIENT_ID`, `COLAB_GOOGLE_CLIENT_SECRET`, `COLAB_GOOGLE_REDIRECT_URI`), restringindo o acesso aos endereços listados em `COLAB_ALLOWED_EMAILS`.
+2. **Clientes externos e automações (API HTTP / WebSocket):**
+   * Autenticação via header `Authorization: Bearer <chave>` ou `X-API-Key: <chave>`.
+   * Suporta a chave simples retrocompatível (`COLAB_MANAGER_API_KEY`) e **múltiplas chaves nomeadas** (`COLAB_MANAGER_API_KEYS="app1:troque-por-chave-1,app2:troque-por-chave-2"`), permitindo identificar e isolar cada aplicação consumidora.
+   * Se nenhuma chave nem OAuth2 estiver configurado, o servidor opera em modo aberto para uso estritamente local.
+
+### Plano 2: Acesso ao Google Colab (`google-colab-cli`)
+
+* Configurado por `COLAB_AUTH_MODE`:
+  * `oauth2` (padrão): utiliza a sessão salva pelo `google-colab-cli` (`~/.config/colab-cli` + `python_keyring`).
+  * `adc`: utiliza Google Application Default Credentials (`~/.config/gcloud`).
+* O painel monitora automaticamente a validade/expiração do token do Colab e expõe o status e ações de verificação no endpoint **`/api/colab/auth`**.
+
+---
+
+## 3. Configuração (`.env`), Docker & Desenvolvimento Local
+
+### Variáveis de ambiente
+
+Copie `.env.example` para `.env` e preencha apenas o necessário:
 
 ```bash
-# Subir usando a imagem publicada ou build local (usa login salvo do colab-cli e chaves SSH)
-docker compose up -d --build
-
-# Healthcheck e painel:
-curl -fsS http://127.0.0.1:8090/healthz
-# http://localhost:8090
+cp .env.example .env
 ```
 
-O `docker-compose.yml` utiliza `network_mode: host` e monta 5 volumes essenciais:
+Consulte [`.env.example`](.env.example) para a lista completa de variáveis (`COLAB_MANAGER_API_KEY`, `COLAB_MANAGER_API_KEYS`, `COLAB_SESSION_SECRET`, `COLAB_SESSION_TTL_SEC`, `COLAB_AUTH_MODE`, `COLAB_GOOGLE_*`, `COLAB_ALLOWED_EMAILS`, `COLAB_PUBLIC_HOST`, `COLAB_PROXY_HOST`, `COLAB_PRESETS_PATH`, `COLAB_DB_PATH`, `COLAB_CLI_BIN`).
+
+### Docker Compose
+
+O `docker-compose.yml` usa `network_mode: host`, carrega `.env` automaticamente quando existir (`required: false`) e monta os volumes de configuração e persistência:
+
 1. `${HOME}/.config/colab-cli:/root/.config/colab-cli`
 2. `${HOME}/.local/share/python_keyring:/root/.local/share/python_keyring`
 3. `${HOME}/.ssh:/root/.ssh:ro`
 4. `./presets.yaml:/app/presets.yaml`
 5. `./data:/app/data`
 
+```bash
+docker compose up -d --build
+curl -fsS http://127.0.0.1:8090/healthz
+```
+
 ### Hot-reload local
 
-Para desenvolver com `--reload` sem rebuildar a imagem a cada alteração:
+Com Docker Compose:
 
 ```bash
 cp docker-compose.override.yml.example docker-compose.override.yml
 docker compose up --build
 ```
 
-Ou rodando diretamente no host com Python 3.12+:
+Ou diretamente no host com Python 3.12+:
 
 ```bash
+python -m venv .venv
+source .venv/bin/activate
 pip install -e ".[dev]"
 uvicorn app.main:app --host 0.0.0.0 --port 8090 --reload
 ```
 
 ---
 
-## 3. Presets YAML (`presets.yaml`)
+## 4. Presets YAML (`presets.yaml`)
 
-Cada entrada em `presets:` suporta:
+O repositório vem com 3 presets genéricos prontos para uso:
+
+| Preset ID | GPU | Porta Local → Remota | Uso |
+| :--- | :--- | :--- | :--- |
+| `ollama-l4-batch` | `L4` | `11434 → 11434` | Inferência em lote via Ollama (`idle_timeout_min: 10`, `max_runtime_min: 180`, `keep_alive: true`) |
+| `ollama-t4-interactive` | `T4` | `11435 → 11434` | Desenvolvimento interativo e agentes (`idle_timeout_min: 30`, `max_runtime_min: 240`, `keep_alive: true`) |
+| `cpu-shell` | `none` | `0 → 0` (sem túnel) | Terminal remoto SSH em CPU pura (`idle_timeout_min: 30`, `max_runtime_min: 120`, `keep_alive: false`) |
+
+Campos suportados por cada entrada em `presets:` (validados por `PresetConfig` em `app/core/config.py`):
 
 | Campo | Descrição |
 | :--- | :--- |
 | `name` | Nome amigável exibido no painel |
 | `description` | Descrição curta do ambiente |
-| `session` | Nome da sessão no `google-colab-cli` (ex.: `ia`, `midas`) |
+| `session` | Nome da sessão no `google-colab-cli` (`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`) |
 | `gpu` | `T4`, `L4`, `G4`, `A100`, `H100` ou `none` (CPU) |
 | `high_mem` | `true` \| `false` |
 | `idle_timeout_min` | Minutos sem atividade antes do auto-stop (`0` = desativado) |
-| `keep_alive` | `true` \| `false` (envia pings periódicos e desativa auto-stop por inatividade) |
-| `keep_alive_interval_min` | Intervalo do ping em minutos quando `keep_alive: true` |
 | `max_runtime_min` | Limite máximo absoluto de execução em minutos (`0` = sem limite) |
-| `local_port` | Porta local exposta no host (ex.: `11434`) |
-| `remote_port` | Porta dentro da VM do Colab (ex.: `11434`) |
+| `keep_alive` | `true` \| `false` (envia pings periódicos para manter a VM ativa) |
+| `keep_alive_interval_min` | Intervalo do ping em minutos quando `keep_alive: true` |
+| `local_port` | Porta local exposta no host (`0` desabilita túnel TCP) |
+| `remote_port` | Porta dentro da VM do Colab (`0` desabilita túnel TCP) |
 | `ollama_model` | Modelo Ollama para baixar e pré-carregar (opcional) |
-| `ollama_context_length` | Janela de contexto do Ollama (padrão: `32768`) |
+| `ollama_context_length` | Janela de contexto do Ollama (padrão: `32768`, mínimo: `2048`) |
 | `bootstrap_script` | Script bash customizado rodado na VM ao subir (opcional) |
+| `ready_timeout_sec` | Timeout em segundos aguardando provisionamento e healthcheck (padrão: `420`) |
 
 ---
 
-## 4. API HTTP para Midas (`?wait=true`) e Automações
+## 5. API HTTP & Exemplos de Integração
 
 Principais rotas expostas por `app.main:app`:
 
-* `GET /healthz` — healthcheck
+* `GET /healthz` / `GET /api/health` — healthcheck público
+* `GET /api/colab/auth` — status e expiração da autenticação do Google Colab
 * `GET /api/overview?refresh=false` — saldo, taxa `/hr` e sessões ativas
 * `GET /api/events` — stream SSE em tempo real
 * `GET /api/presets` / `PUT /api/presets` / `POST /api/presets/{preset_id}` / `DELETE /api/presets/{preset_id}`
-* `POST /api/presets/{preset_id}/start?wait=true&timeout_sec=600` — sobe o preset e aguarda até `ready` (ideal para jobs batch)
+* `POST /api/presets/{preset_id}/start?wait=true&timeout_sec=600` — sobe o preset e aguarda até `ready`
+* `GET /api/sessions/{session_name}` — detalhes da sessão ativa
+* `GET /api/sessions/{session_name}/health` — healthcheck sob demanda do serviço remoto
 * `POST /api/sessions/{session_name}/stop` — encerra túnel e VM no Colab
 * `POST /api/sessions/{session_name}/keepalive` — `{"enabled": true|false}`
 * `POST /api/sessions/{session_name}/idle-timeout` — `{"minutes": 30}`
@@ -112,19 +154,24 @@ Principais rotas expostas por `app.main:app`:
 * `GET /api/history?limit=30` — histórico de sessões
 * `WS /ws/terminal/{session_name}?force=false` — terminal PTY interativo
 
-### Exemplo para o Midas (Python `httpx` + OpenAI SDK)
+### Exemplo em Python (`httpx` + `with OpenAI(...) as client:`)
 
 ```python
+import os
+
 import httpx
 from openai import OpenAI
 
-MANAGER_URL = "http://localhost:8090"
-session_name = "midas"
+MANAGER_URL = os.environ.get("COLAB_MANAGER_URL", "http://127.0.0.1:8090")
+API_KEY = os.environ.get("COLAB_MANAGER_API_KEY", "")
+HEADERS = {"Authorization": f"Bearer {API_KEY}"} if API_KEY else {}
+
+session_name = None
 
 try:
-    with httpx.Client(timeout=660.0) as http:
+    with httpx.Client(timeout=660.0, headers=HEADERS) as http:
         resp = http.post(
-            f"{MANAGER_URL}/api/presets/midas-batch-l4/start",
+            f"{MANAGER_URL}/api/presets/ollama-l4-batch/start",
             params={"wait": "true", "timeout_sec": 600},
         )
         resp.raise_for_status()
@@ -132,26 +179,36 @@ try:
         session_name = session["session_name"]
         local_port = session.get("local_port", 11434)
 
-    client = OpenAI(base_url=f"http://localhost:{local_port}/v1", api_key="ollama")
-    completion = client.chat.completions.create(
-        model="qwen3:14b",
-        messages=[{"role": "user", "content": "Resuma o Fato Relevante anexado."}],
-    )
-    print(completion.choices[0].message.content)
+    with OpenAI(base_url=f"http://127.0.0.1:{local_port}/v1", api_key="ollama") as client:
+        completion = client.chat.completions.create(
+            model="qwen3:14b",
+            messages=[{"role": "user", "content": "Resuma em 3 tópicos os dados fornecidos."}],
+        )
+        print(completion.choices[0].message.content)
 finally:
-    with httpx.Client(timeout=30.0) as http:
-        http.post(f"{MANAGER_URL}/api/sessions/{session_name}/stop")
+    if session_name:
+        with httpx.Client(timeout=30.0, headers=HEADERS) as http:
+            http.post(f"{MANAGER_URL}/api/sessions/{session_name}/stop")
 ```
 
----
+### Exemplo com `curl`
 
-## 5. CI/CD, Release Please & GHCR
+```bash
+# Subir preset aguardando ficar pronto (wait=true)
+curl -fsS -X POST \
+  -H "Authorization: Bearer ${COLAB_MANAGER_API_KEY}" \
+  "http://127.0.0.1:8090/api/presets/ollama-t4-interactive/start?wait=true&timeout_sec=480"
 
-O repositório conta com três workflows em `.github/workflows/`:
+# Testar endpoint OpenAI-compatible exposto pelo túnel local
+curl -fsS http://127.0.0.1:11435/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"qwen2.5-coder:7b","messages":[{"role":"user","content":"Olá!"}]}'
 
-* **`ci.yml`**: executa em `push` para `main` e `pull_request` com Python 3.12 (`pip install -e ".[dev]"`, `ruff check .`, `ruff format --check .` e `pytest -q`).
-* **`release-please.yml`**: usa `googleapis/release-please-action@v4` (`release-type: python`) para gerar PRs de release, atualizar versão em `pyproject.toml` e criar tags `v*`.
-* **`docker-publish.yml`**: em tags `v*` e `workflow_dispatch`, compila imagem multi-arch (`linux/amd64`, `linux/arm64`) e publica em `ghcr.io/thalesgmartins/colab-manager` com tags semânticas (`{{version}}`, `{{major}}.{{minor}}` e `latest` em releases estáveis).
+# Encerrar sessão ao concluir
+curl -fsS -X POST \
+  -H "Authorization: Bearer ${COLAB_MANAGER_API_KEY}" \
+  "http://127.0.0.1:8090/api/sessions/t4-interactive/stop"
+```
 
 ---
 
@@ -160,19 +217,16 @@ O repositório conta com três workflows em `.github/workflows/`:
 | Script | O que faz |
 | :--- | :--- |
 | `./setup.sh` | Instala `uv`, `google-colab-cli` (com `keyrings.alt`), garante chave SSH (`~/.ssh/id_ed25519`), configura `~/.ssh/config` e valida o login (`colab usage`). |
-| `./up.sh` | Sobe a sessão `ia` no Colab (padrão `--gpu T4`), instala Ollama, baixa o modelo e abre o túnel em `localhost:11434`. |
+| `./up.sh` | Sobe uma sessão avulsa no Colab (padrão `--gpu T4`), instala Ollama, baixa o modelo e abre o túnel em `localhost:11434`. |
 | `./status.sh` | Mostra sessões ativas, saldo/consumo de Compute Units e testa `http://localhost:11434/api/tags`. |
 | `./down.sh` | Encerra a sessão no Colab (`colab stop`). |
 
 ---
 
-## 7. Integração com Maestri / OpenCode / SDKs
+## 7. CI/CD, Release Please & GHCR
 
-Com um preset Ollama ativo em `localhost:11434`:
+O repositório conta com três workflows em `.github/workflows/`:
 
-```bash
-export OPENAI_BASE_URL="http://localhost:11434/v1"
-export OPENAI_API_KEY="ollama"
-export OPENAI_MODEL="qwen3-coder:30b"
-export OLLAMA_HOST="http://localhost:11434"
-```
+* **`ci.yml`**: executa em `push` para `main` e `pull_request` com Python 3.12 (`pip install -e ".[dev]"`, `ruff check .`, `ruff format --check .` e `pytest -q`).
+* **`release-please.yml`**: usa `googleapis/release-please-action@v4` (`release-type: python`) para gerar PRs de release, atualizar versão em `pyproject.toml` e criar tags `v*`.
+* **`docker-publish.yml`**: em tags `v*` e `workflow_dispatch`, compila imagem multi-arch (`linux/amd64`, `linux/arm64`) e publica em `ghcr.io/thalesgmartins/colab-manager`.

@@ -41,8 +41,11 @@ class PtyTerminalBridge:
 
                 mtype = msg.get("type")
                 if mtype == "resize":
-                    cols = max(20, int(msg.get("cols", 100)))
-                    rows = max(5, int(msg.get("rows", 30)))
+                    try:
+                        cols = max(10, min(500, int(msg.get("cols", 100))))
+                        rows = max(10, min(500, int(msg.get("rows", 30))))
+                    except (ValueError, TypeError):
+                        continue
                     pty_proc.resize(cols, rows)
                 elif mtype == "input":
                     data = msg.get("data", "")
@@ -56,4 +59,4 @@ class PtyTerminalBridge:
             sender_task.cancel()
             with contextlib.suppress(BaseException):
                 await sender_task
-            pty_proc.close()
+            await asyncio.to_thread(pty_proc.close)

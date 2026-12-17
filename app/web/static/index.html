@@ -25,6 +25,12 @@
             <span class="sse-pill-dot w-1.5 h-1.5 rounded-full"></span>
             <span class="sse-pill-label">Conectando</span>
           </span>
+          <button type="button" id="colab-auth-pill" data-action="refresh-colab-auth" data-state="unknown"
+            title="Status da autenticação Google Colab (clique para reverificar)"
+            class="colab-auth-pill inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border cursor-pointer hover:brightness-110 transition">
+            <span class="colab-auth-dot w-1.5 h-1.5 rounded-full"></span>
+            <span class="colab-auth-label">Colab: --</span>
+          </button>
         </div>
 
         <div class="flex items-center gap-1 overflow-x-auto">
@@ -54,9 +60,15 @@
           <span class="text-slate-700">|</span>
           <span class="text-slate-400">Taxa: <strong id="nav-rate" class="text-amber-400 tabular-nums">--</strong></span>
         </div>
-        <button type="button" id="btn-api-key" data-action="open-auth-modal" title="Configurar API Key opcional"
-          class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-400 hover:text-slate-200 border border-slate-800 transition">
-          API Key
+        <span id="auth-user-badge" title="Sessão autenticada"
+          class="hidden sm:inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[11px] font-mono text-slate-300 max-w-[160px] truncate"></span>
+        <button type="button" id="btn-login" data-action="open-auth-modal"
+          class="hidden px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition">
+          Entrar
+        </button>
+        <button type="button" id="btn-logout" data-action="logout" title="Encerrar sessão no painel"
+          class="hidden px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-300 hover:text-white border border-slate-800 transition">
+          Sair
         </button>
         <button type="button" id="btn-sync" data-action="sync"
           class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-300 border border-slate-800 transition">
@@ -72,6 +84,25 @@
   <main class="max-w-6xl mx-auto px-4 py-6">
     <!-- TAB: DASHBOARD -->
     <section id="tab-dashboard" class="space-y-6">
+      <!-- Colab Auth Alert Banner -->
+      <div id="colab-auth-banner" class="hidden rounded-xl border p-4 flex flex-wrap items-start justify-between gap-4 bg-amber-950/40 border-amber-700/70">
+        <div class="space-y-1 min-w-0 flex-1">
+          <div id="colab-auth-banner-title" class="text-sm font-semibold text-amber-200">Autenticação do Google Colab requer atenção</div>
+          <p id="colab-auth-banner-detail" class="text-xs font-mono text-amber-100/90 break-words"></p>
+          <p id="colab-auth-banner-hint" class="text-[11px] text-amber-200/80"></p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <button type="button" id="btn-colab-recheck" data-action="refresh-colab-auth"
+            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-100 border border-slate-700 transition">
+            Reverificar
+          </button>
+          <button type="button" id="btn-colab-logout" data-action="logout-colab-auth"
+            class="px-3 py-1.5 rounded-lg bg-rose-900/70 hover:bg-rose-800 text-xs font-medium text-rose-100 border border-rose-700/70 transition">
+            Limpar credenciais Colab
+          </button>
+        </div>
+      </div>
+
       <!-- KPI Row -->
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
         <div class="bg-slate-900/80 border border-slate-800/90 rounded-xl p-4">
@@ -141,6 +172,9 @@
           </div>
           <div class="flex items-center gap-2">
             <span class="hidden sm:inline text-[11px] text-slate-500 font-mono">Ctrl+S para salvar</span>
+            <button type="button" id="btn-yaml-reload" data-action="reload-yaml" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300 border border-slate-700">
+              Recarregar
+            </button>
             <button type="button" id="btn-yaml-revert" data-action="revert-yaml" class="hidden px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300 border border-slate-700">
               Descartar
             </button>
@@ -192,7 +226,7 @@
       <div class="flex flex-wrap items-end justify-between gap-4 bg-slate-900/80 border border-slate-800 rounded-xl p-4">
         <div class="space-y-1">
           <h2 class="text-lg font-semibold text-white">Integrações &amp; API HTTP</h2>
-          <p class="text-xs text-slate-400">Snippets prontos para automatizar GPU sob demanda no Midas, Maestri / OpenCode e pipelines via <code class="text-sky-300">curl</code>.</p>
+          <p class="text-xs text-slate-400">Snippets prontos para automatizar runtimes sob demanda em aplicações Python, clientes OpenAI-compatible e pipelines via <code class="text-sky-300">curl</code>.</p>
         </div>
         <div class="flex flex-wrap items-center gap-3 text-xs">
           <div>
@@ -207,34 +241,34 @@
       </div>
 
       <div class="grid grid-cols-1 gap-4">
-        <!-- Midas Python Snippet -->
+        <!-- Python SDK Snippet -->
         <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
           <div class="flex items-center justify-between px-4 py-2.5 bg-slate-950/70 border-b border-slate-800">
             <div>
-              <span class="text-xs font-semibold text-white">Midas (Python · httpx + OpenAI SDK + finally: stop)</span>
-              <span class="ml-2 text-[11px] text-slate-400">Sobe o preset com <code class="text-emerald-300">?wait=true</code>, roda inferência e garante encerramento no <code class="text-amber-300">finally</code>.</span>
+              <span class="text-xs font-semibold text-white">Python (OpenAI SDK + finally: stop)</span>
+              <span class="ml-2 text-[11px] text-slate-400">Sobe o preset com <code class="text-emerald-300">?wait=true</code>, roda inferência com <code class="text-sky-300">with OpenAI(...) as client:</code> e garante encerramento no <code class="text-amber-300">finally</code>.</span>
             </div>
-            <button type="button" data-action="copy-target" data-target="snippet-midas"
+            <button type="button" data-action="copy-target" data-target="snippet-python"
               class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-sky-300 border border-slate-700 transition">
               Copiar
             </button>
           </div>
-          <pre id="snippet-midas" class="p-4 text-xs font-mono text-slate-200 overflow-x-auto leading-relaxed"></pre>
+          <pre id="snippet-python" class="p-4 text-xs font-mono text-slate-200 overflow-x-auto leading-relaxed"></pre>
         </div>
 
-        <!-- Maestri / OpenCode Env Vars -->
+        <!-- OpenAI-compatible / Agents Env Vars -->
         <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
           <div class="flex items-center justify-between px-4 py-2.5 bg-slate-950/70 border-b border-slate-800">
             <div>
-              <span class="text-xs font-semibold text-white">Maestri / OpenCode (Variáveis de Ambiente)</span>
-              <span class="ml-2 text-[11px] text-slate-400">Aponta nós e agentes locais para o túnel OpenAI-compatible/Ollama.</span>
+              <span class="text-xs font-semibold text-white">Clientes OpenAI-compatible / Agentes (Variáveis de Ambiente)</span>
+              <span class="ml-2 text-[11px] text-slate-400">Aponta clientes e agentes locais para o túnel OpenAI-compatible/Ollama.</span>
             </div>
-            <button type="button" data-action="copy-target" data-target="snippet-maestri"
+            <button type="button" data-action="copy-target" data-target="snippet-env"
               class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-sky-300 border border-slate-700 transition">
               Copiar
             </button>
           </div>
-          <pre id="snippet-maestri" class="p-4 text-xs font-mono text-slate-200 overflow-x-auto leading-relaxed"></pre>
+          <pre id="snippet-env" class="p-4 text-xs font-mono text-slate-200 overflow-x-auto leading-relaxed"></pre>
         </div>
 
         <!-- curl -->
@@ -275,8 +309,38 @@
               </tr>
               <tr>
                 <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/auth/status</td>
+                <td class="px-4 py-2">Retorna estado da autenticação, método ativo, Google OAuth2 e modo Colab.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/auth/login</td>
+                <td class="px-4 py-2">Autentica via API Key e emite cookie <code>HttpOnly</code> de sessão.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/auth/logout</td>
+                <td class="px-4 py-2">Encerra a sessão web limpando o cookie <code>HttpOnly</code>.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/auth/google/login</td>
+                <td class="px-4 py-2">Inicia fluxo de login via Google OAuth2 quando habilitado.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/colab/auth?refresh=true</td>
+                <td class="px-4 py-2">Verifica status de autenticação e chave SSH do <code>google-colab-cli</code>.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/colab/auth/logout</td>
+                <td class="px-4 py-2">Desconecta credenciais locais do <code>google-colab-cli</code>.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
                 <td class="px-4 py-2 font-mono text-slate-100">/api/overview?refresh=false</td>
-                <td class="px-4 py-2">Saldo Colab, taxa/hr, sessões gerenciadas e não gerenciadas.</td>
+                <td class="px-4 py-2">Saldo Colab, taxa/hr, status <code>colab_auth</code>, sessões gerenciadas e externas.</td>
               </tr>
               <tr>
                 <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
@@ -307,6 +371,21 @@
                 <td class="px-4 py-2 font-mono text-sky-300">POST</td>
                 <td class="px-4 py-2 font-mono text-slate-100">/api/presets/{preset_id}/start?wait=false&amp;timeout_sec=600</td>
                 <td class="px-4 py-2">Inicia VM + bootstrap + túnel. Com <code>wait=true</code>, aguarda <code>ready</code> antes de responder.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/sessions</td>
+                <td class="px-4 py-2">Lista sessões gerenciadas e não gerenciadas ativas.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/sessions/{session_name}</td>
+                <td class="px-4 py-2">Retorna estado atual, portas, URLs e logs de uma sessão.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/sessions/{session_name}/health</td>
+                <td class="px-4 py-2">Executa healthcheck do túnel/Ollama da sessão e registra atividade.</td>
               </tr>
               <tr>
                 <td class="px-4 py-2 font-mono text-sky-300">POST</td>
@@ -345,33 +424,39 @@
     </section>
   </main>
 
-  <!-- API Key Auth Modal -->
+  <!-- Auth Modal -->
   <div id="auth-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-md p-5 space-y-4 shadow-2xl">
       <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-        <h3 class="text-base font-semibold text-white">Autenticação · API Key</h3>
+        <h3 class="text-base font-semibold text-white">Autenticação · Colab Manager</h3>
         <button type="button" data-action="close-auth-modal" class="text-slate-400 hover:text-white text-sm">✕</button>
       </div>
       <p class="text-xs text-slate-400">
-        Se o servidor estiver protegido por <code class="text-sky-300">COLAB_MANAGER_API_KEY</code>, informe a chave abaixo. Ela será salva localmente no navegador (<code class="text-slate-300">localStorage</code>).
+        Informe a <code class="text-sky-300">COLAB_MANAGER_API_KEY</code> configurada no servidor para iniciar uma sessão autenticada via cookie <code class="text-slate-300">HttpOnly</code>.
       </p>
       <div id="auth-error" class="hidden text-xs text-rose-200 bg-rose-950/70 border border-rose-700/70 rounded-lg px-3 py-2"></div>
       <form id="auth-form" class="space-y-3 text-xs">
         <div>
-          <label for="auth-api-key-input" class="block text-slate-400 mb-1">COLAB_MANAGER_API_KEY</label>
-          <input id="auth-api-key-input" type="password" autocomplete="off" placeholder="Cole sua API Key aqui"
+          <label for="auth-api-key-input" class="block text-slate-400 mb-1">API Key</label>
+          <input id="auth-api-key-input" type="password" autocomplete="current-password" placeholder="Cole sua API Key aqui"
             class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 font-mono focus:outline-none focus:border-sky-500" />
         </div>
-        <div class="flex items-center justify-between pt-2 border-t border-slate-800">
-          <button type="button" data-action="clear-api-key" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-rose-300">
-            Remover chave
-          </button>
-          <div class="flex gap-2">
-            <button type="button" data-action="close-auth-modal" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300">Cancelar</button>
-            <button type="submit" class="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 font-semibold text-white">Salvar e Conectar</button>
-          </div>
+        <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+          <button type="button" data-action="close-auth-modal" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300">Cancelar</button>
+          <button type="submit" id="btn-auth-submit" class="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 font-semibold text-white">Entrar com API Key</button>
         </div>
       </form>
+      <div id="auth-google-section" class="hidden space-y-3 pt-1">
+        <div class="flex items-center gap-3 text-[11px] text-slate-500">
+          <div class="h-px flex-1 bg-slate-800"></div>
+          <span>ou</span>
+          <div class="h-px flex-1 bg-slate-800"></div>
+        </div>
+        <a id="btn-google-login" href="/api/auth/google/login"
+          class="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-white transition">
+          Entrar com Google
+        </a>
+      </div>
     </div>
   </div>
 
@@ -386,8 +471,8 @@
       <form id="preset-form" class="space-y-3 text-xs">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label for="pf-id" class="block text-slate-400 mb-1">ID (slug: a-z, 0-9, -, _)</label>
-            <input id="pf-id" required placeholder="ex: midas-batch-l4"
+            <label for="pf-id" class="block text-slate-400 mb-1">ID (slug: a-z, A-Z, 0-9, -, _)</label>
+            <input id="pf-id" required placeholder="ex: ollama-l4-batch"
               class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 font-mono focus:outline-none focus:border-sky-500" />
             <p id="pf-id-error" class="hidden text-[11px] text-rose-400 mt-1"></p>
           </div>
@@ -430,7 +515,7 @@
               class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
           </div>
         </div>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div>
             <label for="pf-idle" class="block text-slate-400 mb-1">Auto-stop (min)</label>
             <input id="pf-idle" type="number" min="0" value="30"
@@ -444,6 +529,11 @@
           <div>
             <label for="pf-max-runtime" class="block text-slate-400 mb-1">Runtime máximo (min, 0=off)</label>
             <input id="pf-max-runtime" type="number" min="0" value="0"
+              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
+          </div>
+          <div>
+            <label for="pf-ready-timeout" class="block text-slate-400 mb-1">Ready timeout (seg)</label>
+            <input id="pf-ready-timeout" type="number" min="1" value="420"
               class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
           </div>
         </div>

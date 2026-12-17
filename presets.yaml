@@ -1,78 +1,70 @@
-# Presets do Colab Manager — edite aqui ou direto pela interface web!
-# Campos suportados por preset:
+# Presets do Colab Manager — edite aqui ou diretamente pela interface web.
+# Campos suportados pelo schema PresetConfig (app/core/config.py):
 #   name: Nome amigável exibido no painel
-#   description: Descrição curta do uso
-#   session: Nome da sessão no google-colab-cli (ex.: ia, midas)
+#   description: Descrição curta do uso do runtime
+#   session: Nome da sessão no google-colab-cli (^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$)
 #   gpu: T4 | L4 | G4 | A100 | H100 | none (CPU)
 #   high_mem: true | false
-#   idle_timeout_min: Minutos sem atividade antes de encerrar automaticamente (0 = desativado)
-#   max_runtime_min: Tempo máximo absoluto de vida da sessão em minutos (0 = ilimitado)
-#   keep_alive: true | false (se true, pinga a VM periodicamente e não encerra por inatividade)
+#   idle_timeout_min: Minutos sem atividade antes do auto-stop (0 = desativado)
+#   max_runtime_min: Tempo máximo absoluto da sessão em minutos (0 = ilimitado)
+#   keep_alive: true | false (envia pings periódicos para evitar desconexão por ociosidade)
 #   keep_alive_interval_min: Intervalo do ping em minutos quando keep_alive=true
-#   local_port: Porta exposta no seu PC (ex.: 11434)
-#   remote_port: Porta dentro da VM do Colab (ex.: 11434)
+#   local_port: Porta exposta localmente no host (0 = sem túnel TCP)
+#   remote_port: Porta escutada dentro da VM do Colab (0 = sem túnel TCP)
 #   ollama_model: Modelo Ollama para baixar e pré-carregar (opcional)
-#   ollama_context_length: Janela de contexto do Ollama (padrão: 32768)
-#   bootstrap_script: Script bash customizado rodado na VM ao subir (opcional; se vazio e ollama_model definido, instala Ollama automaticamente)
+#   ollama_context_length: Janela de contexto do Ollama (mínimo: 2048, padrão: 32768)
+#   bootstrap_script: Script bash executado na VM ao subir (opcional)
+#   ready_timeout_sec: Timeout em segundos aguardando o runtime ficar pronto
 
 presets:
-  ollama-l4-coder:
-    name: "Ollama L4 · Qwen3 Coder 30B (MoE)"
-    description: "GPU L4 (24GB, ~2.73/hr) com Qwen3 Coder 30B (3.3B ativos) para OpenCode e agentes."
-    session: "ia"
+  ollama-l4-batch:
+    name: "Ollama L4 · Batch"
+    description: "GPU L4 (24 GB) para inferência em lote via Ollama com auto-stop rápido por inatividade."
+    session: "l4-batch"
     gpu: "L4"
     high_mem: false
-    idle_timeout_min: 30
-    max_runtime_min: 0
-    keep_alive: false
-    keep_alive_interval_min: 10
-    local_port: 11434
-    remote_port: 11434
-    ollama_model: "qwen3-coder:30b"
-    ollama_context_length: 32768
-
-  midas-batch-l4:
-    name: "Midas Batch · L4 (Análise de PDFs)"
-    description: "GPU L4 com Qwen3 14B para resumir Fatos Relevantes e relatórios de FIIs/Ações em lote."
-    session: "midas"
-    gpu: "L4"
-    high_mem: false
-    idle_timeout_min: 15
-    max_runtime_min: 120
-    keep_alive: false
+    idle_timeout_min: 10
+    max_runtime_min: 180
+    keep_alive: true
     keep_alive_interval_min: 10
     local_port: 11434
     remote_port: 11434
     ollama_model: "qwen3:14b"
     ollama_context_length: 32768
+    bootstrap_script: ""
+    ready_timeout_sec: 420
 
-  ollama-t4-economico:
-    name: "Ollama T4 · Econômico (1.32/hr)"
-    description: "GPU T4 (15GB, ~1.32/hr) com Qwen2.5 Coder 7B para tarefas leves e processamento em lote."
-    session: "ia-t4"
+  ollama-t4-interactive:
+    name: "Ollama T4 · Interativo"
+    description: "GPU T4 (15 GB) para desenvolvimento interativo, agentes de código e testes locais via Ollama."
+    session: "t4-interactive"
     gpu: "T4"
     high_mem: false
-    idle_timeout_min: 20
-    max_runtime_min: 0
-    keep_alive: false
+    idle_timeout_min: 30
+    max_runtime_min: 240
+    keep_alive: true
     keep_alive_interval_min: 10
-    local_port: 11434
+    local_port: 11435
     remote_port: 11434
     ollama_model: "qwen2.5-coder:7b"
     ollama_context_length: 16384
+    bootstrap_script: ""
+    ready_timeout_sec: 420
 
-  sandbox-cpu:
-    name: "Sandbox Linux (CPU)"
-    description: "VM Ubuntu descartável na nuvem (sem GPU) para rodar scripts ou testes isolados."
-    session: "sandbox"
+  cpu-shell:
+    name: "CPU Shell · Terminal Remoto"
+    description: "VM Linux na nuvem (somente CPU) para terminal remoto SSH e scripts isolados, sem túnel TCP."
+    session: "cpu-shell"
     gpu: "none"
     high_mem: false
     idle_timeout_min: 30
-    max_runtime_min: 0
+    max_runtime_min: 120
     keep_alive: false
     keep_alive_interval_min: 10
     local_port: 0
     remote_port: 0
     ollama_model: ""
+    ollama_context_length: 32768
     bootstrap_script: |
-      echo "Sandbox pronto em $(hostname) — $(uname -a)"
+      echo "CPU Shell pronto em $(hostname) — $(uname -a)"
+    ready_timeout_sec: 180

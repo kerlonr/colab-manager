@@ -1,8 +1,7 @@
 'use strict';
 
 // ---------- Constants ----------
-const API_KEY_STORAGE_KEY = 'COLAB_MANAGER_API_KEY';
-const SLUG_RE = /^[a-z0-9][a-z0-9_-]*$/;
+const SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const STANDARD_IDLE_OPTIONS = [0, 10, 15, 30, 60, 120];
 const BOOT_STAGES = [
   { id: 'provisioning', label: '1. VM Colab' },
@@ -17,8 +16,20 @@ let latestOverview = null;
 let presetsCache = {};
 let currentTab = 'dashboard';
 let savedYamlSnapshot = '';
+let yamlDirty = false;
 let sseSource = null;
 let authPromptOpen = false;
+let authState = {
+  auth_enabled: false,
+  authenticated: false,
+  subject: null,
+  auth_method: null,
+  google_oauth_enabled: false,
+  colab_auth_mode: 'oauth2',
+};
+
+const pendingStarts = new Set();
+const pendingStops = new Set();
 
 let termInstance = null;
 let termFitAddon = null;
@@ -28,36 +39,11 @@ let termSessionName = null;
 let termFullscreen = false;
 
 // ---------- Helpers ----------
-function getApiKey() {
-  try {
-    return localStorage.getItem(API_KEY_STORAGE_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
-function setApiKey(value) {
-  try {
-    const trimmed = String(value || '').trim();
-    if (trimmed) {
-      localStorage.setItem(API_KEY_STORAGE_KEY, trimmed);
-    } else {
-      localStorage.removeItem(API_KEY_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage errors in restricted contexts
-  }
-  updateApiKeyButtonState();
-}
-
-function updateApiKeyButtonState() {
-  const btn = document.getElementById('btn-api-key');
-  if (!btn) return;
-  const hasKey = Boolean(getApiKey());
-  btn.textContent = hasKey ? 'API Key ✓' : 'API Key';
-  btn.classList.toggle('text-emerald-300', hasKey);
-  btn.classList.toggle('border-emerald-700/60', hasKey);
-  btn.classList.toggle('text-slate-400', !hasKey);
+function el(tag, className = '', text = null) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== null && text !== undefined) node.textContent = String(text);
+  return node;
 }
 
 function fmtDuration(sec) {
@@ -71,25 +57,18 @@ function fmtDuration(sec) {
   return `${s}s`;
 }
 
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
-
 function showToast(msg, isError = false) {
   const box = document.getElementById('toast-container');
   if (!box) return;
-  const el = document.createElement('div');
-  el.className = isError
-    ? 'rounded-lg px-4 py-2.5 text-xs font-medium border shadow-lg bg-rose-950/95 border-rose-700 text-rose-100'
-    : 'rounded-lg px-4 py-2.5 text-xs font-medium border shadow-lg bg-slate-900/95 border-emerald-600/60 text-emerald-200';
-  el.textContent = msg;
-  box.appendChild(el);
-  setTimeout(() => el.remove(), 4500);
+  const toast = el(
+    'div',
+    isError
+      ? 'rounded-lg px-4 py-2.5 text-xs font-medium border shadow-lg bg-rose-950/95 border-rose-700 text-rose-100'
+      : 'rounded-lg px-4 py-2.5 text-xs font-medium border shadow-lg bg-slate-900/95 border-emerald-600/60 text-emerald-200',
+    msg
+  );
+  box.appendChild(toast);
+  setTimeout(() => toast.remove(), 4500);
 }
 
 async function copyText(text, label = null) {
@@ -109,14 +88,87 @@ function setSseState(state, label) {
   if (labelEl) labelEl.textContent = label;
 }
 
-// ---------- Auth Modal ----------
+function setText(id, text) {
+  const node = document.getElementById(id);
+  if (node && node.textContent !== text) {
+    node.textContent = text;
+  }
+}
+
+function buildUrl(path, paramsObj = {}) {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(paramsObj)) {
+    if (v !== undefined && v !== null && v !== '') {
+      params.set(k, String(v));
+    }
+  }
+  const qs = params.toString();
+  return qs ? `${path}?${qs}` : path;
+}
+
+function extractErrorDetail(data, fallbackStatus) {
+  if (!data || typeof data !== 'object') return `HTTP ${fallbackStatus}`;
+  if (Array.isArray(data.detail)) {
+    return data.detail.map((d) => d.msg || JSON.stringify(d)).join('; ');
+  }
+  return data.detail || `HTTP ${fallbackStatus}`;
+}
+
+// ---------- Auth & Session State ----------
+function updateAuthUI() {
+  const userBadge = document.getElementById('auth-user-badge');
+  const loginBtn = document.getElementById('btn-login');
+  const logoutBtn = document.getElementById('btn-logout');
+  const googleSection = document.getElementById('auth-google-section');
+
+  const enabled = Boolean(authState.auth_enabled);
+  const authenticated = Boolean(authState.authenticated);
+
+  if (userBadge) {
+    if (enabled && authenticated && authState.subject) {
+      userBadge.textContent = String(authState.subject);
+      userBadge.classList.remove('hidden');
+    } else {
+      userBadge.textContent = '';
+      userBadge.classList.add('hidden');
+    }
+  }
+  if (loginBtn) {
+    loginBtn.classList.toggle('hidden', !(enabled && !authenticated));
+  }
+  if (logoutBtn) {
+    logoutBtn.classList.toggle('hidden', !(enabled && authenticated));
+  }
+  if (googleSection) {
+    googleSection.classList.toggle('hidden', !authState.google_oauth_enabled);
+  }
+}
+
+async function fetchAuthStatus() {
+  const res = await fetch('/api/auth/status', { credentials: 'same-origin' });
+  const data = await res.json().catch(() => null);
+  if (res.ok && data && typeof data === 'object') {
+    authState = {
+      auth_enabled: Boolean(data.auth_enabled),
+      authenticated: Boolean(data.authenticated),
+      subject: data.subject || null,
+      auth_method: data.auth_method || null,
+      google_oauth_enabled: Boolean(data.google_oauth_enabled),
+      colab_auth_mode: data.colab_auth_mode || 'oauth2',
+    };
+  }
+  updateAuthUI();
+  return authState;
+}
+
 function openAuthModal(errorMsg = '') {
   const modal = document.getElementById('auth-modal');
   const input = document.getElementById('auth-api-key-input');
   const errEl = document.getElementById('auth-error');
   if (!modal || !input || !errEl) return;
 
-  input.value = getApiKey();
+  updateAuthUI();
+  input.value = '';
   if (errorMsg) {
     errEl.textContent = errorMsg;
     errEl.classList.remove('hidden');
@@ -135,15 +187,86 @@ function closeAuthModal() {
   authPromptOpen = false;
 }
 
+async function submitApiKeyLogin(ev) {
+  ev.preventDefault();
+  const input = document.getElementById('auth-api-key-input');
+  const errEl = document.getElementById('auth-error');
+  const submitBtn = document.getElementById('btn-auth-submit');
+  if (!input || !errEl) return;
+
+  const apiKey = input.value.trim();
+  if (!apiKey) {
+    errEl.textContent = 'Informe a API Key.';
+    errEl.classList.remove('hidden');
+    input.focus();
+    return;
+  }
+
+  errEl.textContent = '';
+  errEl.classList.add('hidden');
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Autenticando...';
+  }
+
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ api_key: apiKey }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = res.status === 401 ? (data.detail || 'API Key inválida.') : extractErrorDetail(data, res.status);
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+      input.focus();
+      return;
+    }
+
+    input.value = '';
+    closeAuthModal();
+    showToast('Autenticado com sucesso.');
+    await init();
+  } catch (e) {
+    errEl.textContent = e.message || 'Falha de rede ao autenticar.';
+    errEl.classList.remove('hidden');
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Entrar com API Key';
+    }
+  }
+}
+
+async function logoutSession() {
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+  } catch {
+    // Ignore network failures during logout cleanup
+  }
+
+  if (sseSource) {
+    sseSource.close();
+    sseSource = null;
+  }
+  closeTerminal();
+  latestOverview = null;
+  setSseState('unauthorized', 'Desconectado');
+  reconcileSessions([], []);
+  renderColabAuth(null, null);
+  showToast('Sessão encerrada.');
+  await init();
+}
+
 // ---------- API Client ----------
 async function api(url, opts = {}) {
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
-  const apiKey = getApiKey();
-  if (apiKey && !headers['X-API-Key']) {
-    headers['X-API-Key'] = apiKey;
-  }
-
-  const res = await fetch(url, { ...opts, headers });
+  const res = await fetch(url, { credentials: 'same-origin', ...opts, headers });
   const data = await res.json().catch(() => ({}));
 
   if (res.status === 401) {
@@ -152,17 +275,17 @@ async function api(url, opts = {}) {
       sseSource.close();
       sseSource = null;
     }
+    authState.authenticated = false;
+    updateAuthUI();
+    const detail = extractErrorDetail(data, 401) || 'Autenticação necessária (HTTP 401).';
     if (!authPromptOpen) {
-      openAuthModal(data.detail || 'Autenticação necessária (HTTP 401). Informe a COLAB_MANAGER_API_KEY.');
+      openAuthModal(detail);
     }
-    throw new Error(data.detail || 'Autenticação necessária (HTTP 401)');
+    throw new Error(detail);
   }
 
   if (!res.ok) {
-    const detail = Array.isArray(data.detail)
-      ? data.detail.map((d) => d.msg || JSON.stringify(d)).join('; ')
-      : data.detail;
-    throw new Error(detail || `HTTP ${res.status}`);
+    throw new Error(extractErrorDetail(data, res.status));
   }
 
   return data;
@@ -183,28 +306,13 @@ function switchTab(tab) {
 }
 
 // ---------- SSE Real-time Stream ----------
-function buildAuthUrl(path, extraParams = {}) {
-  const params = new URLSearchParams();
-  for (const [k, v] of Object.entries(extraParams)) {
-    if (v !== undefined && v !== null && v !== '') {
-      params.set(k, String(v));
-    }
-  }
-  const apiKey = getApiKey();
-  if (apiKey) {
-    params.set('api_key', apiKey);
-  }
-  const qs = params.toString();
-  return qs ? `${path}?${qs}` : path;
-}
-
 function connectSSE() {
   if (sseSource) {
     sseSource.close();
     sseSource = null;
   }
   setSseState('connecting', 'Conectando');
-  const es = new EventSource(buildAuthUrl('/api/events'));
+  const es = new EventSource('/api/events');
   sseSource = es;
 
   es.onopen = () => {
@@ -224,16 +332,15 @@ function connectSSE() {
   es.onerror = async () => {
     setSseState('reconnecting', 'Reconectando');
     try {
-      const probeHeaders = {};
-      const key = getApiKey();
-      if (key) probeHeaders['X-API-Key'] = key;
-      const probe = await fetch('/api/overview', { headers: probeHeaders });
+      const probe = await fetch('/api/overview', { credentials: 'same-origin' });
       if (probe.status === 401) {
         es.close();
         if (sseSource === es) sseSource = null;
         setSseState('unauthorized', '401 Auth');
+        authState.authenticated = false;
+        updateAuthUI();
         if (!authPromptOpen) {
-          openAuthModal('Autenticação necessária (HTTP 401). Informe a COLAB_MANAGER_API_KEY.');
+          openAuthModal('Sessão expirada ou não autenticada (HTTP 401). Faça login novamente.');
         }
       }
     } catch {
@@ -245,6 +352,164 @@ function connectSSE() {
 async function fetchOverview() {
   const data = await api('/api/overview');
   applyOverview(data);
+}
+
+// ---------- Colab Auth Status & Banner ----------
+function getColabAuthDescriptor(colabAuth, usageError) {
+  const status = colabAuth?.status || 'unknown';
+  const hasUsageError = Boolean(usageError && String(usageError).trim());
+
+  if (status === 'ok' && !hasUsageError) {
+    return { pillState: 'ok', pillLabel: 'Colab: OK', title: 'Google Colab autenticado' };
+  }
+  if (status === 'ok' && hasUsageError) {
+    return { pillState: 'error', pillLabel: 'Colab: Erro uso', title: 'Falha ao consultar saldo/uso do Colab' };
+  }
+  if (status === 'expired') {
+    return { pillState: 'expired', pillLabel: 'Colab: Token expirado', title: 'Token do Google Colab expirado' };
+  }
+  if (status === 'missing') {
+    return { pillState: 'missing', pillLabel: 'Colab: Não autenticado', title: 'Credenciais do Google Colab ausentes' };
+  }
+  if (status === 'ssh_missing') {
+    return { pillState: 'ssh_missing', pillLabel: 'Colab: Sem chave SSH', title: 'Chave SSH do Google Colab não encontrada' };
+  }
+  if (status === 'error') {
+    return { pillState: 'error', pillLabel: 'Colab: Erro auth', title: 'Erro na autenticação do Google Colab' };
+  }
+  return { pillState: 'unknown', pillLabel: 'Colab: Desconhecido', title: 'Status de autenticação do Google Colab desconhecido' };
+}
+
+function renderColabAuth(colabAuth, usageError) {
+  const pill = document.getElementById('colab-auth-pill');
+  const banner = document.getElementById('colab-auth-banner');
+  const titleEl = document.getElementById('colab-auth-banner-title');
+  const detailEl = document.getElementById('colab-auth-banner-detail');
+  const hintEl = document.getElementById('colab-auth-banner-hint');
+
+  if (!colabAuth && !usageError) {
+    if (pill) {
+      pill.dataset.state = 'unknown';
+      pill.title = 'Status da autenticação Google Colab';
+      const labelNode = pill.querySelector('.colab-auth-label');
+      if (labelNode) labelNode.textContent = 'Colab: --';
+    }
+    if (banner) banner.classList.add('hidden');
+    return;
+  }
+
+  const desc = getColabAuthDescriptor(colabAuth, usageError);
+  if (pill) {
+    pill.dataset.state = desc.pillState;
+    const labelNode = pill.querySelector('.colab-auth-label');
+    if (labelNode && labelNode.textContent !== desc.pillLabel) {
+      labelNode.textContent = desc.pillLabel;
+    }
+    const tipParts = [colabAuth?.detail, usageError].filter(Boolean);
+    pill.title = tipParts.length > 0 ? tipParts.join(' — ') : desc.title;
+  }
+
+  if (!banner) return;
+  const status = colabAuth?.status || 'unknown';
+  const hasUsageError = Boolean(usageError && String(usageError).trim());
+  const shouldShowBanner = status !== 'ok' || hasUsageError;
+
+  if (!shouldShowBanner) {
+    banner.classList.add('hidden');
+    return;
+  }
+
+  const isSevere = status === 'missing' || status === 'error' || status === 'expired';
+  banner.className = isSevere
+    ? 'rounded-xl border p-4 flex flex-wrap items-start justify-between gap-4 bg-rose-950/45 border-rose-700/70'
+    : 'rounded-xl border p-4 flex flex-wrap items-start justify-between gap-4 bg-amber-950/40 border-amber-700/70';
+
+  if (titleEl) {
+    titleEl.className = isSevere ? 'text-sm font-semibold text-rose-200' : 'text-sm font-semibold text-amber-200';
+    titleEl.textContent = desc.title;
+  }
+
+  if (detailEl) {
+    const parts = [];
+    if (colabAuth?.detail) parts.push(String(colabAuth.detail));
+    if (hasUsageError && String(usageError) !== String(colabAuth?.detail || '')) {
+      parts.push(`Uso Colab: ${usageError}`);
+    }
+    detailEl.className = isSevere
+      ? 'text-xs font-mono text-rose-100/90 break-words'
+      : 'text-xs font-mono text-amber-100/90 break-words';
+    detailEl.textContent = parts.join(' | ') || 'Credenciais do google-colab-cli não validadas.';
+  }
+
+  if (hintEl) {
+    const authMode = colabAuth?.auth_mode || authState.colab_auth_mode || 'oauth2';
+    let hintText = '';
+    if (status === 'ssh_missing' || colabAuth?.ssh_key_found === false) {
+      hintText = 'Chave SSH do Colab ausente. Verifique as chaves SSH locais ou reautentique o google-colab-cli no servidor e clique em Reverificar.';
+    } else if (authMode === 'adc') {
+      hintText = 'Modo ADC ativo: execute "gcloud auth application-default login" no servidor e clique em Reverificar.';
+    } else {
+      hintText = 'Modo OAuth2 ativo: execute "colab usage" no servidor para reautenticar o google-colab-cli e clique em Reverificar.';
+    }
+    hintEl.className = isSevere ? 'text-[11px] text-rose-200/80' : 'text-[11px] text-amber-200/80';
+    hintEl.textContent = hintText;
+  }
+
+  banner.classList.remove('hidden');
+}
+
+async function refreshColabAuth() {
+  const recheckBtn = document.getElementById('btn-colab-recheck');
+  if (recheckBtn) {
+    recheckBtn.disabled = true;
+    recheckBtn.textContent = 'Verificando...';
+  }
+  try {
+    const authInfo = await api('/api/colab/auth?refresh=true');
+    if (!latestOverview) latestOverview = {};
+    latestOverview.colab_auth = authInfo;
+    renderColabAuth(authInfo, latestOverview.usage?.error || null);
+    if (authInfo.status === 'ok') {
+      showToast('Autenticação Google Colab verificada: OK.');
+      fetchOverview().catch(() => {});
+    } else {
+      showToast(authInfo.detail || `Status Colab: ${authInfo.status}`, true);
+    }
+  } catch (e) {
+    showToast(e.message, true);
+  } finally {
+    if (recheckBtn) {
+      recheckBtn.disabled = false;
+      recheckBtn.textContent = 'Reverificar';
+    }
+  }
+}
+
+async function logoutColabAuth() {
+  if (!window.confirm('Limpar as credenciais locais do google-colab-cli? Será necessário reautenticar no servidor para iniciar novas sessões.')) {
+    return;
+  }
+  const btn = document.getElementById('btn-colab-logout');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Limpando...';
+  }
+  try {
+    const res = await api('/api/colab/auth/logout', { method: 'POST' });
+    if (!latestOverview) latestOverview = {};
+    if (res.colab_auth) {
+      latestOverview.colab_auth = res.colab_auth;
+    }
+    renderColabAuth(latestOverview.colab_auth || null, latestOverview.usage?.error || null);
+    showToast(res.output ? `Credenciais Colab limpas: ${res.output}` : 'Credenciais Colab desconectadas.');
+  } catch (e) {
+    showToast(e.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Limpar credenciais Colab';
+    }
+  }
 }
 
 // ---------- Overview & Zero-Flicker Reconciliation ----------
@@ -277,15 +542,9 @@ function applyOverview(data) {
     }
   }
 
+  renderColabAuth(data.colab_auth || null, u.error || null);
   reconcileSessions(managed, unmanaged);
   tickLiveTimers();
-}
-
-function setText(id, text) {
-  const el = document.getElementById(id);
-  if (el && el.textContent !== text) {
-    el.textContent = text;
-  }
 }
 
 function statusBadgeStyle(status) {
@@ -324,13 +583,6 @@ function computeStepStates(session) {
   });
 }
 
-function createStepperHtml() {
-  return BOOT_STAGES.map(
-    (st, i) =>
-      `${i > 0 ? '<span class="boot-sep">→</span>' : ''}<span class="boot-step" data-step-id="${st.id}" data-state="pending">${escapeHtml(st.label)}</span>`
-  ).join('');
-}
-
 function syncIdleSelect(selectEl, session) {
   if (!selectEl) return;
   const isDisabled = Boolean(session.keep_alive);
@@ -351,9 +603,14 @@ function syncIdleSelect(selectEl, session) {
   const key = opts.join(',');
   if (selectEl.dataset.optsKey !== key) {
     selectEl.dataset.optsKey = key;
-    selectEl.innerHTML = opts
-      .map((m) => `<option value="${m}">${m === 0 ? 'Auto-stop: Off' : `Auto-stop: ${m}m`}</option>`)
-      .join('');
+    selectEl.replaceChildren(
+      ...opts.map((m) => {
+        const opt = document.createElement('option');
+        opt.value = String(m);
+        opt.textContent = m === 0 ? 'Auto-stop: Off' : `Auto-stop: ${m}m`;
+        return opt;
+      })
+    );
   }
 
   const strVal = String(targetVal);
@@ -368,53 +625,132 @@ function createManagedCard(s) {
   card.dataset.cardKey = `managed:${s.session_name}`;
   card.dataset.session = s.session_name;
 
-  card.innerHTML = `
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <div class="space-y-1.5 min-w-0">
-        <div class="flex items-center gap-2 flex-wrap">
-          <span data-role="preset-name" class="font-semibold text-white text-sm"></span>
-          <span data-role="status-badge" class="px-2 py-0.5 text-[11px] rounded-full border"></span>
-          <span data-role="session-chip" class="px-2 py-0.5 text-[11px] rounded bg-slate-800 text-slate-300 font-mono"></span>
-          <span data-role="gpu-chip" class="px-2 py-0.5 text-[11px] rounded bg-slate-800 text-sky-300"></span>
-          <button type="button" data-role="endpoint-btn" data-action="copy-endpoint" title="Clique para copiar endpoint"
-            class="hidden px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 font-mono text-[11px] border border-slate-700 tabular-nums"></button>
-        </div>
-        <div data-role="stepper" class="boot-stepper">${createStepperHtml()}</div>
-        <div class="text-xs text-slate-400 flex flex-wrap gap-x-4 gap-y-1 pt-0.5 tabular-nums">
-          <span>Tempo: <strong class="text-slate-200" data-live-elapsed="${escapeHtml(s.session_name)}">--</strong></span>
-          <span>Taxa: <strong data-role="rate" class="text-amber-300">--</strong></span>
-          <span>Gasto est.: <strong class="text-purple-300" data-live-units="${escapeHtml(s.session_name)}">--</strong></span>
-          <span data-live-idle="${escapeHtml(s.session_name)}"></span>
-          <span class="hidden" data-live-max-runtime="${escapeHtml(s.session_name)}"></span>
-        </div>
-      </div>
+  const topRow = el('div', 'flex flex-wrap items-start justify-between gap-3');
+  const leftCol = el('div', 'space-y-1.5 min-w-0');
 
-      <div class="flex flex-wrap items-center gap-2">
-        <button type="button" data-role="terminal-btn" data-action="open-terminal" data-session="${escapeHtml(s.session_name)}"
-          class="hidden px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
-          Terminal
-        </button>
-        <select data-role="idle-select" data-action="change-idle-timeout" data-session="${escapeHtml(s.session_name)}"
-          aria-label="Auto-stop por inatividade"
-          class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-slate-300 disabled:opacity-40"></select>
-        <button type="button" data-role="keepalive-btn" data-action="toggle-keepalive" data-session="${escapeHtml(s.session_name)}"
-          class="px-3 py-1.5 rounded-lg text-xs font-medium border transition"></button>
-        <button type="button" data-action="stop-session" data-session="${escapeHtml(s.session_name)}"
-          class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition">
-          Encerrar
-        </button>
-      </div>
-    </div>
-    <div data-role="error-box" class="hidden text-xs text-rose-300 bg-rose-950/60 border border-rose-800 rounded-lg p-2.5"></div>
-    <pre data-role="logs" data-live-logs="${escapeHtml(s.session_name)}"
-      class="bg-slate-950 border border-slate-800/90 rounded-lg p-3 text-[11px] font-mono text-slate-400 overflow-x-auto overflow-y-auto max-h-44 leading-relaxed"></pre>
-  `;
+  const chipsRow = el('div', 'flex items-center gap-2 flex-wrap');
+  const presetNameEl = el('span', 'font-semibold text-white text-sm');
+  presetNameEl.dataset.role = 'preset-name';
+  const statusBadgeEl = el('span', 'px-2 py-0.5 text-[11px] rounded-full border');
+  statusBadgeEl.dataset.role = 'status-badge';
+  const sessionChipEl = el('span', 'px-2 py-0.5 text-[11px] rounded bg-slate-800 text-slate-300 font-mono');
+  sessionChipEl.dataset.role = 'session-chip';
+  const gpuChipEl = el('span', 'px-2 py-0.5 text-[11px] rounded bg-slate-800 text-sky-300');
+  gpuChipEl.dataset.role = 'gpu-chip';
 
+  const endpointBtn = el(
+    'button',
+    'hidden px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 font-mono text-[11px] border border-slate-700 tabular-nums'
+  );
+  endpointBtn.type = 'button';
+  endpointBtn.dataset.role = 'endpoint-btn';
+  endpointBtn.dataset.action = 'copy-endpoint';
+  endpointBtn.title = 'Clique para copiar endpoint';
+
+  chipsRow.append(presetNameEl, statusBadgeEl, sessionChipEl, gpuChipEl, endpointBtn);
+
+  const stepperEl = el('div', 'boot-stepper');
+  stepperEl.dataset.role = 'stepper';
+  BOOT_STAGES.forEach((st, i) => {
+    if (i > 0) stepperEl.appendChild(el('span', 'boot-sep', '→'));
+    const step = el('span', 'boot-step', st.label);
+    step.dataset.stepId = st.id;
+    step.dataset.state = 'pending';
+    stepperEl.appendChild(step);
+  });
+
+  const metricsRow = el('div', 'text-xs text-slate-400 flex flex-wrap gap-x-4 gap-y-1 pt-0.5 tabular-nums');
+
+  const elapsedWrap = el('span', '', 'Tempo: ');
+  const elapsedStrong = el('strong', 'text-slate-200', '--');
+  elapsedStrong.dataset.role = 'live-elapsed';
+  elapsedWrap.appendChild(elapsedStrong);
+
+  const rateWrap = el('span', '', 'Taxa: ');
+  const rateStrong = el('strong', 'text-amber-300', '--');
+  rateStrong.dataset.role = 'rate';
+  rateWrap.appendChild(rateStrong);
+
+  const unitsWrap = el('span', '', 'Gasto est.: ');
+  const unitsStrong = el('strong', 'text-purple-300', '--');
+  unitsStrong.dataset.role = 'live-units';
+  unitsWrap.appendChild(unitsStrong);
+
+  const liveIdleSpan = el('span');
+  liveIdleSpan.dataset.role = 'live-idle';
+
+  const liveMaxRtSpan = el('span', 'hidden');
+  liveMaxRtSpan.dataset.role = 'live-max-runtime';
+
+  metricsRow.append(elapsedWrap, rateWrap, unitsWrap, liveIdleSpan, liveMaxRtSpan);
+  leftCol.append(chipsRow, stepperEl, metricsRow);
+
+  const controlsCol = el('div', 'flex flex-wrap items-center gap-2');
+
+  const retryBtn = el(
+    'button',
+    'hidden px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white transition',
+    'Tentar novamente'
+  );
+  retryBtn.type = 'button';
+  retryBtn.dataset.role = 'retry-btn';
+  retryBtn.dataset.action = 'retry-preset';
+
+  const termBtn = el(
+    'button',
+    'hidden px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition',
+    'Terminal'
+  );
+  termBtn.type = 'button';
+  termBtn.dataset.role = 'terminal-btn';
+  termBtn.dataset.action = 'open-terminal';
+  termBtn.dataset.session = s.session_name;
+
+  const idleSelect = el(
+    'select',
+    'bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-slate-300 disabled:opacity-40'
+  );
+  idleSelect.dataset.role = 'idle-select';
+  idleSelect.dataset.action = 'change-idle-timeout';
+  idleSelect.dataset.session = s.session_name;
+  idleSelect.setAttribute('aria-label', 'Auto-stop por inatividade');
+
+  const kaBtn = el('button', 'px-3 py-1.5 rounded-lg text-xs font-medium border transition');
+  kaBtn.type = 'button';
+  kaBtn.dataset.role = 'keepalive-btn';
+  kaBtn.dataset.action = 'toggle-keepalive';
+  kaBtn.dataset.session = s.session_name;
+
+  const stopBtn = el(
+    'button',
+    'px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white transition',
+    'Encerrar'
+  );
+  stopBtn.type = 'button';
+  stopBtn.dataset.role = 'stop-btn';
+  stopBtn.dataset.action = 'stop-session';
+  stopBtn.dataset.session = s.session_name;
+
+  controlsCol.append(retryBtn, termBtn, idleSelect, kaBtn, stopBtn);
+  topRow.append(leftCol, controlsCol);
+
+  const errorBox = el('div', 'hidden text-xs text-rose-300 bg-rose-950/60 border border-rose-800 rounded-lg p-2.5');
+  errorBox.dataset.role = 'error-box';
+
+  const logsPre = el(
+    'pre',
+    'bg-slate-950 border border-slate-800/90 rounded-lg p-3 text-[11px] font-mono text-slate-400 overflow-x-auto overflow-y-auto max-h-44 leading-relaxed'
+  );
+  logsPre.dataset.role = 'logs';
+
+  card.append(topRow, errorBox, logsPre);
   updateManagedCard(card, s);
   return card;
 }
 
 function updateManagedCard(card, s) {
+  const isError = s.status === 'error';
+
   const nameEl = card.querySelector('[data-role="preset-name"]');
   const nextTitle = s.preset_name || s.session_name;
   if (nameEl && nameEl.textContent !== nextTitle) nameEl.textContent = nextTitle;
@@ -434,7 +770,7 @@ function updateManagedCard(card, s) {
 
   const endpointEl = card.querySelector('[data-role="endpoint-btn"]');
   if (endpointEl) {
-    const endpointUrl = s.local_port > 0 ? `http://localhost:${s.local_port}${s.ollama_model ? '/v1' : ''}` : '';
+    const endpointUrl = s.openai_base_url || s.ollama_base_url || '';
     if (endpointUrl) {
       endpointEl.classList.remove('hidden');
       endpointEl.dataset.endpoint = endpointUrl;
@@ -463,26 +799,53 @@ function updateManagedCard(card, s) {
     if (rateEl.textContent !== rateText) rateEl.textContent = rateText;
   }
 
+  const retryBtn = card.querySelector('[data-role="retry-btn"]');
+  if (retryBtn) {
+    const showRetry = isError && Boolean(s.preset_id);
+    retryBtn.classList.toggle('hidden', !showRetry);
+    retryBtn.dataset.presetId = s.preset_id || '';
+    const isStarting = Boolean(s.preset_id && pendingStarts.has(s.preset_id));
+    retryBtn.disabled = isStarting;
+    const retryText = isStarting ? 'Iniciando...' : 'Tentar novamente';
+    if (retryBtn.textContent !== retryText) retryBtn.textContent = retryText;
+  }
+
   const termBtn = card.querySelector('[data-role="terminal-btn"]');
   if (termBtn) {
     termBtn.classList.toggle('hidden', s.status !== 'running');
   }
 
   const idleSelect = card.querySelector('[data-role="idle-select"]');
-  syncIdleSelect(idleSelect, s);
+  if (idleSelect) {
+    idleSelect.classList.toggle('hidden', isError);
+    if (!isError) {
+      syncIdleSelect(idleSelect, s);
+    }
+  }
 
   const kaBtn = card.querySelector('[data-role="keepalive-btn"]');
   if (kaBtn) {
-    const enabled = Boolean(s.keep_alive);
-    kaBtn.dataset.enabled = enabled ? 'true' : 'false';
-    const nextText = enabled ? 'Keep-Alive: ON' : 'Keep-Alive: OFF';
-    if (kaBtn.textContent !== nextText) kaBtn.textContent = nextText;
-    const nextCls = `px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
-      enabled
-        ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300'
-        : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
-    }`;
-    if (kaBtn.className !== nextCls) kaBtn.className = nextCls;
+    kaBtn.classList.toggle('hidden', isError);
+    if (!isError) {
+      const enabled = Boolean(s.keep_alive);
+      kaBtn.dataset.enabled = enabled ? 'true' : 'false';
+      const nextText = enabled ? 'Keep-Alive: ON' : 'Keep-Alive: OFF';
+      if (kaBtn.textContent !== nextText) kaBtn.textContent = nextText;
+      const nextCls = `px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
+        enabled
+          ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300'
+          : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+      }`;
+      if (kaBtn.className !== nextCls) kaBtn.className = nextCls;
+    }
+  }
+
+  const stopBtn = card.querySelector('[data-role="stop-btn"]');
+  if (stopBtn) {
+    const isStopping = pendingStops.has(s.session_name);
+    stopBtn.disabled = isStopping;
+    const stopText = isStopping ? 'Encerrando...' : 'Encerrar';
+    if (stopBtn.textContent !== stopText) stopBtn.textContent = stopText;
   }
 
   const errBox = card.querySelector('[data-role="error-box"]');
@@ -518,26 +881,44 @@ function createUnmanagedCard(r) {
   const card = document.createElement('article');
   card.className = 'bg-slate-900/70 border border-amber-800/40 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3';
   card.dataset.cardKey = `unmanaged:${r.session_name}`;
-  card.innerHTML = `
-    <div>
-      <div class="flex items-center gap-2 flex-wrap">
-        <span data-role="title" class="font-semibold text-amber-200 text-sm"></span>
-        <span data-role="hardware" class="px-2 py-0.5 text-[11px] rounded bg-slate-800 text-slate-300"></span>
-        <span data-role="status" class="px-2 py-0.5 text-[11px] rounded bg-slate-800 text-slate-400"></span>
-      </div>
-      <div class="text-xs text-slate-400 mt-0.5">Iniciada fora do painel atual. Você pode abrir o terminal ou encerrar.</div>
-    </div>
-    <div class="flex items-center gap-2">
-      <button type="button" data-action="open-terminal" data-session="${escapeHtml(r.session_name)}"
-        class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white">
-        Terminal
-      </button>
-      <button type="button" data-action="stop-session" data-session="${escapeHtml(r.session_name)}"
-        class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white">
-        Encerrar
-      </button>
-    </div>
-  `;
+
+  const left = el('div');
+  const top = el('div', 'flex items-center gap-2 flex-wrap');
+  const titleEl = el('span', 'font-semibold text-amber-200 text-sm');
+  titleEl.dataset.role = 'title';
+  const hwEl = el('span', 'px-2 py-0.5 text-[11px] rounded bg-slate-800 text-slate-300');
+  hwEl.dataset.role = 'hardware';
+  const stEl = el('span', 'px-2 py-0.5 text-[11px] rounded bg-slate-800 text-slate-400');
+  stEl.dataset.role = 'status';
+  top.append(titleEl, hwEl, stEl);
+  left.append(
+    top,
+    el('div', 'text-xs text-slate-400 mt-0.5', 'Iniciada fora do painel atual. Você pode abrir o terminal ou encerrar.')
+  );
+
+  const actions = el('div', 'flex items-center gap-2');
+  const termBtn = el(
+    'button',
+    'px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white',
+    'Terminal'
+  );
+  termBtn.type = 'button';
+  termBtn.dataset.action = 'open-terminal';
+  termBtn.dataset.session = r.session_name;
+
+  const stopBtn = el(
+    'button',
+    'px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white',
+    'Encerrar'
+  );
+  stopBtn.type = 'button';
+  stopBtn.dataset.role = 'stop-btn';
+  stopBtn.dataset.action = 'stop-session';
+  stopBtn.dataset.session = r.session_name;
+
+  actions.append(termBtn, stopBtn);
+  card.append(left, actions);
+
   updateUnmanagedCard(card, r);
   return card;
 }
@@ -552,6 +933,14 @@ function updateUnmanagedCard(card, r) {
 
   const stEl = card.querySelector('[data-role="status"]');
   if (stEl && stEl.textContent !== (r.status || '')) stEl.textContent = r.status || '';
+
+  const stopBtn = card.querySelector('[data-role="stop-btn"]');
+  if (stopBtn) {
+    const isStopping = pendingStops.has(r.session_name);
+    stopBtn.disabled = isStopping;
+    const stopText = isStopping ? 'Encerrando...' : 'Encerrar';
+    if (stopBtn.textContent !== stopText) stopBtn.textContent = stopText;
+  }
 }
 
 function reconcileSessions(managed, unmanaged) {
@@ -565,8 +954,15 @@ function reconcileSessions(managed, unmanaged) {
 
   if (desiredEntries.length === 0) {
     if (!container.querySelector('[data-empty-state="true"]')) {
-      container.innerHTML =
-        '<div data-empty-state="true" class="text-xs text-slate-500 bg-slate-900/50 border border-slate-800/80 rounded-xl p-5 text-center">Nenhuma sessão ativa no momento (consumo <strong class="text-emerald-400 tabular-nums">0.00/hr</strong>). Inicie um preset abaixo.</div>';
+      const empty = el(
+        'div',
+        'text-xs text-slate-500 bg-slate-900/50 border border-slate-800/80 rounded-xl p-5 text-center'
+      );
+      empty.dataset.emptyState = 'true';
+      empty.append('Nenhuma sessão ativa no momento (consumo ');
+      empty.appendChild(el('strong', 'text-emerald-400 tabular-nums', '0.00/hr'));
+      empty.append('). Inicie um preset abaixo.');
+      container.replaceChildren(empty);
     }
     return;
   }
@@ -605,43 +1001,70 @@ function reconcileSessions(managed, unmanaged) {
 // ---------- Client-side 1s Live Timers ----------
 function tickLiveTimers() {
   if (!latestOverview) return;
-  const now = Date.now() / 1000;
+  const container = document.getElementById('active-sessions');
+  if (!container) return;
 
+  const cardsBySession = new Map();
+  for (const child of container.children) {
+    if (child.dataset.session) {
+      cardsBySession.set(child.dataset.session, child);
+    }
+  }
+
+  const now = Date.now() / 1000;
   for (const s of latestOverview.managed_sessions || []) {
-    const escName = CSS.escape(s.session_name);
+    const card = cardsBySession.get(s.session_name);
+    if (!card) continue;
+
     const elapsed = Math.max(0, now - (s.started_at || now));
     const estUnits = (elapsed / 3600) * (s.rate_per_hour || 0);
 
-    const elElapsed = document.querySelector(`[data-live-elapsed="${escName}"]`);
+    const elElapsed = card.querySelector('[data-role="live-elapsed"]');
     if (elElapsed) elElapsed.textContent = fmtDuration(elapsed);
 
-    const elUnits = document.querySelector(`[data-live-units="${escName}"]`);
+    const elUnits = card.querySelector('[data-role="live-units"]');
     if (elUnits) elUnits.textContent = `${estUnits.toFixed(3)} u`;
 
-    const elIdle = document.querySelector(`[data-live-idle="${escName}"]`);
+    const elIdle = card.querySelector('[data-role="live-idle"]');
     if (elIdle) {
-      if (s.keep_alive) {
-        const nextHtml = `<span class="text-emerald-400 font-medium">Keep-alive ativo (ping ${Number(s.keep_alive_interval_min || 10)}m)</span>`;
-        if (elIdle.innerHTML !== nextHtml) elIdle.innerHTML = nextHtml;
-      } else if (s.status === 'running' && s.idle_timeout_min > 0) {
-        const idleSec = Math.max(0, now - (s.last_activity_at || now));
-        const rem = Math.max(0, s.idle_timeout_min * 60 - idleSec);
-        const nextHtml = `<span class="text-amber-300">Auto-stop em <strong>${fmtDuration(rem)}</strong></span>`;
-        if (elIdle.innerHTML !== nextHtml) elIdle.innerHTML = nextHtml;
+      if (s.status === 'error') {
+        elIdle.classList.add('hidden');
       } else {
-        const nextHtml = '<span class="text-slate-500">Auto-stop off</span>';
-        if (elIdle.innerHTML !== nextHtml) elIdle.innerHTML = nextHtml;
+        elIdle.classList.remove('hidden');
+        if (s.keep_alive) {
+          const text = `Keep-alive ativo (ping ${Number(s.keep_alive_interval_min || 10)}m)`;
+          if (elIdle.dataset.renderKey !== `ka:${text}`) {
+            elIdle.dataset.renderKey = `ka:${text}`;
+            elIdle.replaceChildren(el('span', 'text-emerald-400 font-medium', text));
+          }
+        } else if (s.status === 'running' && s.idle_timeout_min > 0) {
+          const idleSec = Math.max(0, now - (s.last_activity_at || now));
+          const rem = Math.max(0, s.idle_timeout_min * 60 - idleSec);
+          const durText = fmtDuration(rem);
+          if (elIdle.dataset.renderKey !== `idle:${durText}`) {
+            elIdle.dataset.renderKey = `idle:${durText}`;
+            const span = el('span', 'text-amber-300', 'Auto-stop em ');
+            span.appendChild(el('strong', '', durText));
+            elIdle.replaceChildren(span);
+          }
+        } else if (elIdle.dataset.renderKey !== 'off') {
+          elIdle.dataset.renderKey = 'off';
+          elIdle.replaceChildren(el('span', 'text-slate-500', 'Auto-stop off'));
+        }
       }
     }
 
-    const elMaxRt = document.querySelector(`[data-live-max-runtime="${escName}"]`);
+    const elMaxRt = card.querySelector('[data-role="live-max-runtime"]');
     if (elMaxRt) {
       const maxMin = Number(s.max_runtime_min || 0);
-      if (maxMin > 0) {
+      if (maxMin > 0 && s.status !== 'error') {
         const remRt = Math.max(0, maxMin * 60 - elapsed);
+        const durText = fmtDuration(remRt);
         elMaxRt.classList.remove('hidden');
-        const nextHtml = `Max runtime: <strong class="text-sky-300">${fmtDuration(remRt)}</strong>`;
-        if (elMaxRt.innerHTML !== nextHtml) elMaxRt.innerHTML = nextHtml;
+        if (elMaxRt.dataset.renderKey !== `max:${durText}`) {
+          elMaxRt.dataset.renderKey = `max:${durText}`;
+          elMaxRt.replaceChildren('Max runtime: ', el('strong', 'text-sky-300', durText));
+        }
       } else {
         elMaxRt.classList.add('hidden');
       }
@@ -654,11 +1077,11 @@ function updateYamlDirtyState() {
   const ta = document.getElementById('yaml-textarea');
   const badge = document.getElementById('yaml-dirty-badge');
   const revertBtn = document.getElementById('btn-yaml-revert');
-  if (!ta || !badge || !revertBtn) return;
+  if (!ta) return;
 
-  const dirty = ta.value !== savedYamlSnapshot;
-  badge.classList.toggle('hidden', !dirty);
-  revertBtn.classList.toggle('hidden', !dirty);
+  yamlDirty = ta.value !== savedYamlSnapshot;
+  if (badge) badge.classList.toggle('hidden', !yamlDirty);
+  if (revertBtn) revertBtn.classList.toggle('hidden', !yamlDirty);
 }
 
 function setYamlError(msg = '') {
@@ -673,13 +1096,119 @@ function setYamlError(msg = '') {
   }
 }
 
+function buildQuickPresetCard(id, p) {
+  const card = el(
+    'div',
+    'bg-slate-900/80 border border-slate-800 hover:border-slate-700 rounded-xl p-4 flex flex-col justify-between gap-3 transition'
+  );
+  const body = el('div', 'space-y-1');
+
+  const header = el('div', 'flex items-center justify-between gap-2');
+  header.append(
+    el('h3', 'font-semibold text-sm text-white', p.name),
+    el('span', 'px-2 py-0.5 text-[11px] rounded bg-sky-500/15 text-sky-300 border border-sky-500/30', p.gpu)
+  );
+
+  const desc = el('p', 'text-xs text-slate-400', p.description || '');
+  const chips = el('div', 'flex flex-wrap gap-1.5 pt-1 text-[11px] text-slate-400');
+  chips.appendChild(el('span', 'px-2 py-0.5 rounded bg-slate-800 font-mono', p.session));
+  if (p.ollama_model) {
+    chips.appendChild(el('span', 'px-2 py-0.5 rounded bg-slate-800 font-mono text-slate-300', p.ollama_model));
+  }
+  if (p.local_port) {
+    chips.appendChild(el('span', 'px-2 py-0.5 rounded bg-slate-800 tabular-nums', `:${p.local_port}→:${p.remote_port ?? p.local_port}`));
+  }
+  const idleText = p.keep_alive
+    ? `keep-alive (${p.keep_alive_interval_min ?? 10}m)`
+    : `idle ${p.idle_timeout_min}m`;
+  chips.appendChild(el('span', 'px-2 py-0.5 rounded bg-slate-800 tabular-nums', idleText));
+  if (p.max_runtime_min > 0) {
+    chips.appendChild(el('span', 'px-2 py-0.5 rounded bg-slate-800 tabular-nums', `max ${p.max_runtime_min}m`));
+  }
+
+  body.append(header, desc, chips);
+
+  const footer = el('div', 'flex justify-end');
+  const startBtn = el(
+    'button',
+    'px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-xs font-semibold text-white transition',
+    pendingStarts.has(id) ? 'Iniciando...' : 'Iniciar'
+  );
+  startBtn.type = 'button';
+  startBtn.dataset.action = 'start-preset';
+  startBtn.dataset.id = id;
+  startBtn.disabled = pendingStarts.has(id);
+  footer.appendChild(startBtn);
+
+  card.append(body, footer);
+  return card;
+}
+
+function buildManagePresetCard(id, p) {
+  const card = el('div', 'bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between gap-3');
+  const body = el('div', 'space-y-1.5');
+
+  const header = el('div', 'flex items-center justify-between gap-2');
+  const titleWrap = el('div');
+  titleWrap.append(
+    el('h3', 'font-semibold text-sm text-white', p.name),
+    el('span', 'text-[11px] font-mono text-slate-500', id)
+  );
+  header.append(
+    titleWrap,
+    el('span', 'px-2 py-0.5 text-[11px] rounded bg-sky-500/15 text-sky-300 border border-sky-500/30', p.gpu)
+  );
+
+  const desc = el('p', 'text-xs text-slate-400', p.description || '');
+  const chips = el('div', 'flex flex-wrap gap-1.5 text-[11px] text-slate-400 tabular-nums');
+  chips.append(
+    el('span', 'px-2 py-0.5 rounded bg-slate-800 font-mono', `sessão: ${p.session}`),
+    el('span', 'px-2 py-0.5 rounded bg-slate-800', `portas: ${p.local_port ?? 0}→${p.remote_port ?? 0}`),
+    el('span', 'px-2 py-0.5 rounded bg-slate-800', `ready: ${p.ready_timeout_sec ?? 420}s`)
+  );
+  if (p.max_runtime_min > 0) {
+    chips.appendChild(el('span', 'px-2 py-0.5 rounded bg-slate-800', `max ${p.max_runtime_min}m`));
+  }
+
+  body.append(header, desc, chips);
+
+  const footer = el('div', 'flex items-center justify-between pt-2 border-t border-slate-800/80');
+  const leftBtns = el('div', 'flex gap-2');
+
+  const editBtn = el('button', 'px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-300', 'Editar');
+  editBtn.type = 'button';
+  editBtn.dataset.action = 'edit-preset';
+  editBtn.dataset.id = id;
+
+  const delBtn = el('button', 'px-2.5 py-1 rounded bg-slate-800 hover:bg-rose-900/60 text-xs text-rose-300', 'Excluir');
+  delBtn.type = 'button';
+  delBtn.dataset.action = 'delete-preset';
+  delBtn.dataset.id = id;
+
+  leftBtns.append(editBtn, delBtn);
+
+  const startBtn = el(
+    'button',
+    'px-3 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-xs font-semibold text-white',
+    pendingStarts.has(id) ? 'Iniciando...' : 'Iniciar'
+  );
+  startBtn.type = 'button';
+  startBtn.dataset.action = 'start-preset-and-dash';
+  startBtn.dataset.id = id;
+  startBtn.disabled = pendingStarts.has(id);
+
+  footer.append(leftBtns, startBtn);
+  card.append(body, footer);
+  return card;
+}
+
 async function loadPresets() {
   const data = await api('/api/presets');
   presetsCache = data.presets || {};
   savedYamlSnapshot = data.raw_yaml || '';
 
   const ta = document.getElementById('yaml-textarea');
-  if (ta && document.activeElement !== ta) {
+  if (ta && !yamlDirty && document.activeElement !== ta) {
     ta.value = savedYamlSnapshot;
     updateYamlDirtyState();
   }
@@ -688,73 +1217,20 @@ async function loadPresets() {
 
   const quickGrid = document.getElementById('quick-presets-grid');
   if (quickGrid) {
-    quickGrid.innerHTML =
-      entries
-        .map(
-          ([id, p]) => `
-        <div class="bg-slate-900/80 border border-slate-800 hover:border-slate-700 rounded-xl p-4 flex flex-col justify-between gap-3 transition">
-          <div class="space-y-1">
-            <div class="flex items-center justify-between gap-2">
-              <h3 class="font-semibold text-sm text-white">${escapeHtml(p.name)}</h3>
-              <span class="px-2 py-0.5 text-[11px] rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">${escapeHtml(p.gpu)}</span>
-            </div>
-            <p class="text-xs text-slate-400">${escapeHtml(p.description)}</p>
-            <div class="flex flex-wrap gap-1.5 pt-1 text-[11px] text-slate-400">
-              <span class="px-2 py-0.5 rounded bg-slate-800 font-mono">${escapeHtml(p.session)}</span>
-              ${p.ollama_model ? `<span class="px-2 py-0.5 rounded bg-slate-800 font-mono text-slate-300">${escapeHtml(p.ollama_model)}</span>` : ''}
-              ${p.local_port ? `<span class="px-2 py-0.5 rounded bg-slate-800 tabular-nums">:${p.local_port}→:${p.remote_port ?? p.local_port}</span>` : ''}
-              <span class="px-2 py-0.5 rounded bg-slate-800 tabular-nums">${p.keep_alive ? `keep-alive (${p.keep_alive_interval_min ?? 10}m)` : `idle ${p.idle_timeout_min}m`}</span>
-              ${p.max_runtime_min > 0 ? `<span class="px-2 py-0.5 rounded bg-slate-800 tabular-nums">max ${p.max_runtime_min}m</span>` : ''}
-            </div>
-          </div>
-          <div class="flex justify-end">
-            <button type="button" data-action="start-preset" data-id="${escapeHtml(id)}"
-              class="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition">
-              Iniciar
-            </button>
-          </div>
-        </div>
-      `
-        )
-        .join('') || '<div class="text-xs text-slate-500">Nenhum preset configurado.</div>';
+    if (entries.length === 0) {
+      quickGrid.replaceChildren(el('div', 'text-xs text-slate-500', 'Nenhum preset configurado.'));
+    } else {
+      quickGrid.replaceChildren(...entries.map(([id, p]) => buildQuickPresetCard(id, p)));
+    }
   }
 
   const manageGrid = document.getElementById('presets-manage-grid');
   if (manageGrid) {
-    manageGrid.innerHTML =
-      entries
-        .map(
-          ([id, p]) => `
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between gap-3">
-          <div class="space-y-1.5">
-            <div class="flex items-center justify-between gap-2">
-              <div>
-                <h3 class="font-semibold text-sm text-white">${escapeHtml(p.name)}</h3>
-                <span class="text-[11px] font-mono text-slate-500">${escapeHtml(id)}</span>
-              </div>
-              <span class="px-2 py-0.5 text-[11px] rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">${escapeHtml(p.gpu)}</span>
-            </div>
-            <p class="text-xs text-slate-400">${escapeHtml(p.description)}</p>
-            <div class="flex flex-wrap gap-1.5 text-[11px] text-slate-400 tabular-nums">
-              <span class="px-2 py-0.5 rounded bg-slate-800 font-mono">sessão: ${escapeHtml(p.session)}</span>
-              <span class="px-2 py-0.5 rounded bg-slate-800">portas: ${p.local_port ?? 0}→${p.remote_port ?? 0}</span>
-              ${p.max_runtime_min > 0 ? `<span class="px-2 py-0.5 rounded bg-slate-800">max ${p.max_runtime_min}m</span>` : ''}
-            </div>
-          </div>
-          <div class="flex items-center justify-between pt-2 border-t border-slate-800/80">
-            <div class="flex gap-2">
-              <button type="button" data-action="edit-preset" data-id="${escapeHtml(id)}" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">Editar</button>
-              <button type="button" data-action="delete-preset" data-id="${escapeHtml(id)}" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-rose-900/60 text-xs text-rose-300">Excluir</button>
-            </div>
-            <button type="button" data-action="start-preset-and-dash" data-id="${escapeHtml(id)}"
-              class="px-3 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white">
-              Iniciar
-            </button>
-          </div>
-        </div>
-      `
-        )
-        .join('') || '<div class="text-xs text-slate-500">Nenhum preset configurado.</div>';
+    if (entries.length === 0) {
+      manageGrid.replaceChildren(el('div', 'text-xs text-slate-500', 'Nenhum preset configurado.'));
+    } else {
+      manageGrid.replaceChildren(...entries.map(([id, p]) => buildManagePresetCard(id, p)));
+    }
   }
 
   populateIntegrationsPresetSelect();
@@ -767,7 +1243,7 @@ function validatePresetSlug(rawId) {
   if (!id) {
     msg = 'Informe um ID para o preset.';
   } else if (!SLUG_RE.test(id)) {
-    msg = 'Use apenas letras minúsculas (a-z), números (0-9), "-" ou "_" (sem espaços, começando por letra ou número).';
+    msg = 'Use apenas letras (a-z, A-Z), números (0-9), "-" ou "_" (1 a 64 caracteres, começando por letra ou número).';
   }
   if (errEl) {
     errEl.textContent = msg;
@@ -802,6 +1278,7 @@ function openPresetModal(editId = null) {
   document.getElementById('pf-idle').value = p?.idle_timeout_min ?? 30;
   document.getElementById('pf-keepalive-interval').value = p?.keep_alive_interval_min ?? 10;
   document.getElementById('pf-max-runtime').value = p?.max_runtime_min ?? 0;
+  document.getElementById('pf-ready-timeout').value = p?.ready_timeout_sec ?? 420;
   document.getElementById('pf-model').value = p?.ollama_model || '';
   document.getElementById('pf-ctx').value = p?.ollama_context_length ?? 32768;
   document.getElementById('pf-highmem').checked = Boolean(p?.high_mem);
@@ -835,6 +1312,7 @@ async function submitPresetForm(ev) {
     keep_alive: document.getElementById('pf-keepalive').checked,
     keep_alive_interval_min: Math.max(1, parseInt(document.getElementById('pf-keepalive-interval').value || '10', 10)),
     max_runtime_min: Math.max(0, parseInt(document.getElementById('pf-max-runtime').value || '0', 10)),
+    ready_timeout_sec: Math.max(1, parseInt(document.getElementById('pf-ready-timeout').value || '420', 10)),
     local_port: parseInt(document.getElementById('pf-local-port').value || '0', 10),
     remote_port: parseInt(document.getElementById('pf-remote-port').value || '0', 10),
     ollama_model: document.getElementById('pf-model').value.trim(),
@@ -854,7 +1332,7 @@ async function submitPresetForm(ev) {
 }
 
 async function deletePreset(id) {
-  if (!confirm(`Excluir preset '${id}'?`)) return;
+  if (!window.confirm(`Excluir preset '${id}'?`)) return;
   try {
     await api(`/api/presets/${encodeURIComponent(id)}`, { method: 'DELETE' });
     showToast(`Preset '${id}' excluído.`);
@@ -880,8 +1358,28 @@ function revertYaml() {
   const ta = document.getElementById('yaml-textarea');
   if (!ta) return;
   ta.value = savedYamlSnapshot;
+  yamlDirty = false;
   setYamlError('');
   updateYamlDirtyState();
+}
+
+async function reloadYaml() {
+  if (yamlDirty && !window.confirm('Existem alterações não salvas no YAML. Descartar e recarregar do servidor?')) {
+    return;
+  }
+  yamlDirty = false;
+  setYamlError('');
+  try {
+    await loadPresets();
+    const ta = document.getElementById('yaml-textarea');
+    if (ta) {
+      ta.value = savedYamlSnapshot;
+      updateYamlDirtyState();
+    }
+    showToast('presets.yaml recarregado.');
+  } catch (e) {
+    showToast(e.message, true);
+  }
 }
 
 async function saveYaml() {
@@ -892,6 +1390,7 @@ async function saveYaml() {
     const content = ta.value;
     await api('/api/presets', { method: 'PUT', body: JSON.stringify({ content }) });
     savedYamlSnapshot = content;
+    yamlDirty = false;
     updateYamlDirtyState();
     showToast('presets.yaml salvo!');
     await loadPresets();
@@ -902,6 +1401,32 @@ async function saveYaml() {
 }
 
 // ---------- Actions ----------
+function syncStartButtonsState(presetId) {
+  const isStarting = pendingStarts.has(presetId);
+  for (const btn of document.querySelectorAll('[data-action="start-preset"], [data-action="start-preset-and-dash"]')) {
+    if (btn.dataset.id === presetId) {
+      btn.disabled = isStarting;
+      btn.textContent = isStarting ? 'Iniciando...' : 'Iniciar';
+    }
+  }
+  for (const btn of document.querySelectorAll('[data-action="retry-preset"]')) {
+    if (btn.dataset.presetId === presetId) {
+      btn.disabled = isStarting;
+      btn.textContent = isStarting ? 'Iniciando...' : 'Tentar novamente';
+    }
+  }
+}
+
+function syncStopButtonsState(sessionName) {
+  const isStopping = pendingStops.has(sessionName);
+  for (const btn of document.querySelectorAll('[data-action="stop-session"]')) {
+    if (btn.dataset.session === sessionName) {
+      btn.disabled = isStopping;
+      btn.textContent = isStopping ? 'Encerrando...' : 'Encerrar';
+    }
+  }
+}
+
 async function forceSyncColab() {
   const btn = document.getElementById('btn-sync');
   if (btn) {
@@ -923,21 +1448,36 @@ async function forceSyncColab() {
 }
 
 async function startPreset(id) {
+  if (!id || pendingStarts.has(id)) return;
+  pendingStarts.add(id);
+  syncStartButtonsState(id);
   try {
     await api(`/api/presets/${encodeURIComponent(id)}/start`, { method: 'POST' });
     showToast(`Iniciando '${id}'... acompanhe o progresso ao vivo.`);
   } catch (e) {
     showToast(e.message, true);
+  } finally {
+    pendingStarts.delete(id);
+    syncStartButtonsState(id);
   }
 }
 
 async function stopSession(name) {
+  if (!name || pendingStops.has(name)) return;
+  if (!window.confirm(`Encerrar a sessão '${name}'? A VM no Colab será desligada.`)) {
+    return;
+  }
+  pendingStops.add(name);
+  syncStopButtonsState(name);
   try {
     await api(`/api/sessions/${encodeURIComponent(name)}/stop`, { method: 'POST' });
     showToast(`Sessão '${name}' encerrada.`);
     loadHistory().catch(() => {});
   } catch (e) {
     showToast(e.message, true);
+  } finally {
+    pendingStops.delete(name);
+    syncStopButtonsState(name);
   }
 }
 
@@ -972,25 +1512,34 @@ async function loadHistory() {
   if (!body) return;
   const items = data.items || [];
   if (items.length === 0) {
-    body.innerHTML = '<tr><td colspan="8" class="px-4 py-6 text-slate-500 text-center">Nenhum histórico registrado ainda.</td></tr>';
+    const tr = el('tr');
+    const td = el('td', 'px-4 py-6 text-slate-500 text-center', 'Nenhum histórico registrado ainda.');
+    td.colSpan = 8;
+    tr.appendChild(td);
+    body.replaceChildren(tr);
     return;
   }
-  body.innerHTML = items
-    .map(
-      (it) => `
-    <tr class="hover:bg-slate-800/40">
-      <td class="px-4 py-2.5 font-mono text-white">${escapeHtml(it.session_name)}</td>
-      <td class="px-4 py-2.5 font-mono">${escapeHtml(it.preset_id || '-')}</td>
-      <td class="px-4 py-2.5">${escapeHtml(it.gpu || '-')}</td>
-      <td class="px-4 py-2.5 text-slate-400 tabular-nums">${it.started_at ? new Date(it.started_at * 1000).toLocaleString() : '-'}</td>
-      <td class="px-4 py-2.5 tabular-nums">${fmtDuration(it.duration_sec)}</td>
-      <td class="px-4 py-2.5 tabular-nums">${Number(it.rate_per_hour || 0).toFixed(2)}/hr</td>
-      <td class="px-4 py-2.5 text-purple-300 font-medium tabular-nums">${Number(it.estimated_units || 0).toFixed(3)}</td>
-      <td class="px-4 py-2.5">${escapeHtml(it.stop_reason || it.status)}</td>
-    </tr>
-  `
-    )
-    .join('');
+
+  body.replaceChildren(
+    ...items.map((it) => {
+      const tr = el('tr', 'hover:bg-slate-800/40');
+      tr.append(
+        el('td', 'px-4 py-2.5 font-mono text-white', it.session_name),
+        el('td', 'px-4 py-2.5 font-mono', it.preset_id || '-'),
+        el('td', 'px-4 py-2.5', it.gpu || '-'),
+        el(
+          'td',
+          'px-4 py-2.5 text-slate-400 tabular-nums',
+          it.started_at ? new Date(it.started_at * 1000).toLocaleString() : '-'
+        ),
+        el('td', 'px-4 py-2.5 tabular-nums', fmtDuration(it.duration_sec)),
+        el('td', 'px-4 py-2.5 tabular-nums', `${Number(it.rate_per_hour || 0).toFixed(2)}/hr`),
+        el('td', 'px-4 py-2.5 text-purple-300 font-medium tabular-nums', Number(it.estimated_units || 0).toFixed(3)),
+        el('td', 'px-4 py-2.5', it.stop_reason || it.status)
+      );
+      return tr;
+    })
+  );
 }
 
 // ---------- Integrations & API Tab ----------
@@ -1005,15 +1554,21 @@ function populateIntegrationsPresetSelect() {
   const prev = select.value;
   const ids = Object.keys(presetsCache);
   if (ids.length === 0) {
-    select.innerHTML = '<option value="midas-batch-l4">midas-batch-l4</option>';
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = '(nenhum preset configurado)';
+    select.replaceChildren(opt);
   } else {
-    select.innerHTML = ids
-      .map((id) => `<option value="${escapeHtml(id)}">${escapeHtml(id)} (${escapeHtml(presetsCache[id].gpu)})</option>`)
-      .join('');
+    select.replaceChildren(
+      ...ids.map((id) => {
+        const opt = document.createElement('option');
+        opt.value = id;
+        opt.textContent = `${id} (${presetsCache[id].gpu})`;
+        return opt;
+      })
+    );
     if (prev && ids.includes(prev)) {
       select.value = prev;
-    } else if (ids.includes('midas-batch-l4')) {
-      select.value = 'midas-batch-l4';
     } else {
       select.value = ids[0];
     }
@@ -1024,28 +1579,26 @@ function populateIntegrationsPresetSelect() {
 function renderIntegrationSnippets() {
   const select = document.getElementById('integrations-preset-select');
   const baseInput = document.getElementById('integrations-base-url');
-  const presetId = (select && select.value) || 'midas-batch-l4';
+  const firstPresetId = Object.keys(presetsCache)[0] || '';
+  const presetId = (select && select.value) || firstPresetId || 'meu-preset';
   const baseUrl = ((baseInput && baseInput.value) || window.location.origin).replace(/\/+$/, '');
   const preset = presetsCache[presetId] || {
-    session: 'midas',
+    session: 'ia',
     local_port: 11434,
     ollama_model: 'qwen3:14b',
   };
 
-  const port = preset.local_port || 11434;
+  const port = Number(preset.local_port) > 0 ? Number(preset.local_port) : 11434;
   const model = preset.ollama_model || 'qwen3:14b';
-  const sessionName = preset.session || 'midas';
-  const apiKey = getApiKey();
-  const keyHeaderLine = apiKey ? 'HEADERS = {"X-API-Key": os.environ.get("COLAB_MANAGER_API_KEY", "' + apiKey + '")}' : 'HEADERS = {}  # Opcional: {"X-API-Key": os.environ["COLAB_MANAGER_API_KEY"]}';
-  const curlAuthFlag = apiKey ? ` \\\n  -H "X-API-Key: ${apiKey}"` : '';
+  const sessionName = preset.session || 'ia';
 
-  const midasCode = `import os
+  const pythonCode = `import os
 import httpx
 from openai import OpenAI
 
 MANAGER_URL = "${baseUrl}"
 PRESET_ID = "${presetId}"
-${keyHeaderLine}
+HEADERS = {"X-API-Key": os.environ["COLAB_MANAGER_API_KEY"]}  # Remova se autenticação estiver desativada
 
 session_name = "${sessionName}"
 try:
@@ -1058,17 +1611,15 @@ try:
         resp.raise_for_status()
         session = resp.json()
         session_name = session["session_name"]
-        local_port = session.get("local_port", ${port})
+        openai_base_url = session.get("openai_base_url") or f"http://localhost:{session.get('local_port', ${port})}/v1"
 
-    client = OpenAI(
-        base_url=f"http://localhost:{local_port}/v1",
-        api_key="ollama",
-    )
-    completion = client.chat.completions.create(
-        model="${model}",
-        messages=[{"role": "user", "content": "Resuma o Fato Relevante anexado."}],
-    )
-    print(completion.choices[0].message.content)
+    os.environ.setdefault("OPENAI_API_KEY", "ollama")
+    with OpenAI(base_url=openai_base_url) as client:
+        completion = client.chat.completions.create(
+            model="${model}",
+            messages=[{"role": "user", "content": "Responda apenas: OK"}],
+        )
+        print(completion.choices[0].message.content)
 finally:
     with httpx.Client(timeout=30.0) as http:
         http.post(
@@ -1076,17 +1627,20 @@ finally:
             headers=HEADERS,
         )`;
 
-  const maestriCode = `# Variáveis de ambiente para nós do Maestri / OpenCode / agentes
+  const envCode = `# Variáveis de ambiente para clientes OpenAI-compatible e agentes locais
 export OPENAI_BASE_URL="http://localhost:${port}/v1"
 export OPENAI_API_KEY="ollama"
 export OPENAI_MODEL="${model}"
 export OLLAMA_HOST="http://localhost:${port}"
+export COLAB_MANAGER_API_KEY="sua-api-key-aqui"
 
-# Subir o preset antes de iniciar os agentes (opcional via API)
-curl -sf -X POST "${baseUrl}/api/presets/${presetId}/start?wait=true"${curlAuthFlag}`;
+# Subir o preset antes de iniciar os clientes (opcional via API)
+curl -sf -X POST "${baseUrl}/api/presets/${presetId}/start?wait=true" \\
+  -H "X-API-Key: $COLAB_MANAGER_API_KEY"`;
 
   const curlCode = `# 1. Subir preset e aguardar estar pronto (ready)
-curl -sS -X POST "${baseUrl}/api/presets/${presetId}/start?wait=true"${curlAuthFlag} | jq .
+curl -sS -X POST "${baseUrl}/api/presets/${presetId}/start?wait=true" \\
+  -H "X-API-Key: $COLAB_MANAGER_API_KEY" | jq .
 
 # 2. Testar endpoint OpenAI-compatible no túnel local
 curl -sS "http://localhost:${port}/v1/chat/completions" \\
@@ -1097,10 +1651,11 @@ curl -sS "http://localhost:${port}/v1/chat/completions" \\
   }'
 
 # 3. Encerrar sessão ao concluir
-curl -sS -X POST "${baseUrl}/api/sessions/${sessionName}/stop"${curlAuthFlag}`;
+curl -sS -X POST "${baseUrl}/api/sessions/${sessionName}/stop" \\
+  -H "X-API-Key: $COLAB_MANAGER_API_KEY"`;
 
-  setText('snippet-midas', midasCode);
-  setText('snippet-maestri', maestriCode);
+  setText('snippet-python', pythonCode);
+  setText('snippet-env', envCode);
   setText('snippet-curl', curlCode);
 }
 
@@ -1131,7 +1686,7 @@ function openTerminal(sessionName, force = false) {
   titleEl.textContent = `SSH · ${sessionName}`;
   statusEl.textContent = force ? 'reconectando (--force)...' : 'conectando...';
   dotEl.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse';
-  container.innerHTML = '';
+  container.replaceChildren();
   modal.classList.remove('hidden');
 
   termInstance = new Terminal({
@@ -1176,7 +1731,7 @@ function openTerminal(sessionName, force = false) {
   setTimeout(fitTerminal, 60);
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const wsPath = buildAuthUrl(`/ws/terminal/${encodeURIComponent(sessionName)}`, {
+  const wsPath = buildUrl(`/ws/terminal/${encodeURIComponent(sessionName)}`, {
     force: force ? 'true' : 'false',
   });
   termSocket = new WebSocket(`${proto}//${location.host}${wsPath}`);
@@ -1192,7 +1747,19 @@ function openTerminal(sessionName, force = false) {
     if (termInstance) termInstance.write(ev.data);
   };
 
-  termSocket.onclose = () => {
+  termSocket.onclose = (ev) => {
+    if (ev && ev.code === 1008) {
+      statusEl.textContent = 'não autorizado (1008)';
+      dotEl.className = 'w-2.5 h-2.5 rounded-full bg-rose-500';
+      if (termInstance) {
+        termInstance.write('\r\n\x1b[31m[Não autorizado (1008). Faça login para abrir o terminal.]\x1b[0m\r\n');
+      }
+      authState.authenticated = false;
+      updateAuthUI();
+      showToast('Não autorizado para abrir o terminal. Faça login novamente.', true);
+      openAuthModal('Sua sessão expirou ou não está autorizada para abrir o terminal (código 1008). Faça login novamente.');
+      return;
+    }
     statusEl.textContent = 'desconectado';
     dotEl.className = 'w-2.5 h-2.5 rounded-full bg-slate-500';
     if (termInstance) termInstance.write('\r\n\x1b[33m[Conexão encerrada]\x1b[0m\r\n');
@@ -1286,11 +1853,14 @@ document.addEventListener('click', (ev) => {
     case 'close-auth-modal':
       closeAuthModal();
       break;
-    case 'clear-api-key':
-      setApiKey('');
-      closeAuthModal();
-      showToast('API Key removida.');
-      boot();
+    case 'logout':
+      logoutSession();
+      break;
+    case 'refresh-colab-auth':
+      refreshColabAuth();
+      break;
+    case 'logout-colab-auth':
+      logoutColabAuth();
       break;
     case 'open-preset-modal':
       openPresetModal(null);
@@ -1307,12 +1877,18 @@ document.addEventListener('click', (ev) => {
     case 'start-preset':
       startPreset(target.dataset.id);
       break;
+    case 'retry-preset':
+      startPreset(target.dataset.presetId);
+      break;
     case 'start-preset-and-dash':
       startPreset(target.dataset.id);
       switchTab('dashboard');
       break;
     case 'toggle-yaml':
       toggleYamlMode();
+      break;
+    case 'reload-yaml':
+      reloadYaml();
       break;
     case 'revert-yaml':
       revertYaml();
@@ -1382,12 +1958,7 @@ document.addEventListener('submit', (ev) => {
   if (ev.target.id === 'preset-form') {
     submitPresetForm(ev);
   } else if (ev.target.id === 'auth-form') {
-    ev.preventDefault();
-    const keyVal = document.getElementById('auth-api-key-input').value;
-    setApiKey(keyVal);
-    closeAuthModal();
-    showToast('API Key salva.');
-    boot();
+    submitApiKeyLogin(ev);
   }
 });
 
@@ -1403,12 +1974,30 @@ document.addEventListener('keydown', (ev) => {
 });
 
 // ---------- Boot ----------
-function boot() {
-  updateApiKeyButtonState();
+async function init() {
+  try {
+    await fetchAuthStatus();
+  } catch {
+    // Fallback if status check fails transiently
+  }
+
+  if (authState.auth_enabled && !authState.authenticated) {
+    if (sseSource) {
+      sseSource.close();
+      sseSource = null;
+    }
+    setSseState('unauthorized', 'Login');
+    const urlParams = new URLSearchParams(window.location.search);
+    const oauthErr = urlParams.get('auth_error') || '';
+    openAuthModal(oauthErr);
+    return;
+  }
+
+  closeAuthModal();
   fetchOverview().catch(() => {});
   loadPresets().catch(() => {});
   connectSSE();
 }
 
-boot();
+init();
 setInterval(tickLiveTimers, 1000);

@@ -30,7 +30,7 @@ def test_wait_polls_health_and_health_endpoint_does_not_touch_activity(
     sqlite_repo: SQLiteRepository,
 ) -> None:
     port = allocate_ephemeral_port("127.0.0.1")
-    _set_preset_port(presets_store, "midas-batch-l4", port)
+    _set_preset_port(presets_store, "ollama-l4-batch", port)
 
     # First two probes fail, third succeeds
     health_checker = FakeOllamaHealthChecker(
@@ -58,7 +58,7 @@ def test_wait_polls_health_and_health_endpoint_does_not_touch_activity(
     )
     with TestClient(app) as client:
         resp = client.post(
-            "/api/presets/midas-batch-l4/start",
+            "/api/presets/ollama-l4-batch/start",
             json={"wait": True, "timeout_sec": 10},
         )
         assert resp.status_code == 200
@@ -70,13 +70,13 @@ def test_wait_polls_health_and_health_endpoint_does_not_touch_activity(
         assert len(health_checker.checks) == 3
 
         before_activity = body["last_activity_at"]
-        health_resp = client.get("/api/sessions/midas/health")
+        health_resp = client.get("/api/sessions/batch-l4/health")
         assert health_resp.status_code == 200
         assert health_resp.json()["ok"] is True
 
-        after_sess = client.get("/api/sessions/midas").json()
+        after_sess = client.get("/api/sessions/batch-l4").json()
         assert after_sess["last_activity_at"] == before_activity
-        client.post("/api/sessions/midas/stop")
+        client.post("/api/sessions/batch-l4/stop")
 
 
 def test_wait_bootstrap_failure_returns_502_with_failed_stage(
@@ -88,7 +88,7 @@ def test_wait_bootstrap_failure_returns_502_with_failed_stage(
     sqlite_repo: SQLiteRepository,
 ) -> None:
     port = allocate_ephemeral_port("127.0.0.1")
-    _set_preset_port(presets_store, "midas-batch-l4", port)
+    _set_preset_port(presets_store, "ollama-l4-batch", port)
     fake_colab_client.fail_bootstrap = (1, "curl failed")
 
     app = create_app(
@@ -101,7 +101,7 @@ def test_wait_bootstrap_failure_returns_502_with_failed_stage(
         start_monitor=False,
     )
     with TestClient(app) as client:
-        resp = client.post("/api/presets/midas-batch-l4/start?wait=true")
+        resp = client.post("/api/presets/ollama-l4-batch/start?wait=true")
         assert resp.status_code == 502
         data = resp.json()
         assert data["failed_stage"] == "bootstrapping"
@@ -116,7 +116,7 @@ def test_wait_healthcheck_failure_returns_502_and_cleans_tunnel(
     sqlite_repo: SQLiteRepository,
 ) -> None:
     port = allocate_ephemeral_port("127.0.0.1")
-    _set_preset_port(presets_store, "midas-batch-l4", port)
+    _set_preset_port(presets_store, "ollama-l4-batch", port)
     short_settings = replace(tmp_settings, healthcheck_timeout_sec=0.08)
     health_checker = FakeOllamaHealthChecker(default_ok=False)
 
@@ -130,10 +130,10 @@ def test_wait_healthcheck_failure_returns_502_and_cleans_tunnel(
         start_monitor=False,
     )
     with TestClient(app) as client:
-        resp = client.post("/api/presets/midas-batch-l4/start?wait=true")
+        resp = client.post("/api/presets/ollama-l4-batch/start?wait=true")
         assert resp.status_code == 502
         assert resp.json()["failed_stage"] == "healthcheck"
-        assert "midas" in fake_colab_client.cleaned_sockets
+        assert "batch-l4" in fake_colab_client.cleaned_sockets
 
 
 def test_wait_timeout_returns_504(

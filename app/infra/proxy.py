@@ -43,6 +43,8 @@ class ActivityTcpProxy:
         target_port: int,
         on_activity: Callable[[], None],
         on_connections_change: Callable[[int], None] | None = None,
+        connect_timeout: float = 10.0,
+        half_close_timeout: float = 5.0,
     ) -> None:
         self.listen_host = listen_host
         self._requested_port = listen_port
@@ -50,6 +52,8 @@ class ActivityTcpProxy:
         self.target_port = target_port
         self._on_activity = on_activity
         self._on_connections_change = on_connections_change
+        self.connect_timeout = connect_timeout
+        self.half_close_timeout = half_close_timeout
         self._server: asyncio.AbstractServer | None = None
         self._active_connections = 0
         self._conn_tasks: set[asyncio.Task[None]] = set()
@@ -94,8 +98,9 @@ class ActivityTcpProxy:
         self._set_connections(1)
         remote_writer: asyncio.StreamWriter | None = None
         try:
-            remote_reader, remote_writer = await asyncio.open_connection(
-                self.target_host, self.target_port
+            remote_reader, remote_writer = await asyncio.wait_for(
+                asyncio.open_connection(self.target_host, self.target_port),
+                timeout=self.connect_timeout,
             )
 
             async def pipe(
@@ -116,11 +121,25 @@ class ActivityTcpProxy:
                 except Exception:
                     pass
 
-            await asyncio.gather(
-                pipe(client_reader, remote_writer),
-                pipe(remote_reader, client_writer),
-                return_exceptions=True,
-            )
+            c2r = asyncio.create_task(pipe(client_reader, remote_writer))
+            r2c = asyncio.create_task(pipe(remote_reader, client_writer))
+            try:
+                _, pending = await asyncio.wait(
+                    {c2r, r2c},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if pending:
+                    _, still_pending = await asyncio.wait(
+                        pending,
+                        timeout=self.half_close_timeout,
+                    )
+                    for task in still_pending:
+                        task.cancel()
+            finally:
+                for task in (c2r, r2c):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(c2r, r2c, return_exceptions=True)
         except Exception:
             pass
         finally:

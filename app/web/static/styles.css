@@ -81,6 +81,40 @@
   background: #fb7185;
 }
 
+/* Colab Auth Status Pill */
+.colab-auth-pill[data-state="ok"] {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+.colab-auth-pill[data-state="ok"] .colab-auth-dot {
+  background: #34d399;
+}
+
+.colab-auth-pill[data-state="expired"],
+.colab-auth-pill[data-state="ssh_missing"],
+.colab-auth-pill[data-state="unknown"] {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fcd34d;
+}
+.colab-auth-pill[data-state="expired"] .colab-auth-dot,
+.colab-auth-pill[data-state="ssh_missing"] .colab-auth-dot,
+.colab-auth-pill[data-state="unknown"] .colab-auth-dot {
+  background: #fbbf24;
+}
+
+.colab-auth-pill[data-state="missing"],
+.colab-auth-pill[data-state="error"] {
+  background: rgba(244, 63, 94, 0.14);
+  border-color: rgba(244, 63, 94, 0.4);
+  color: #fda4af;
+}
+.colab-auth-pill[data-state="missing"] .colab-auth-dot,
+.colab-auth-pill[data-state="error"] .colab-auth-dot {
+  background: #fb7185;
+}
+
 @keyframes cm-pulse {
   0%, 100% {
     opacity: 1;

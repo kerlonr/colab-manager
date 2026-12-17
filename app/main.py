@@ -33,6 +33,7 @@ def create_app(
         eff_runner,
         colab_bin=cfg.colab_bin,
         control_socket_dir=cfg.control_socket_dir,
+        auth_mode=cfg.colab_auth_mode,
     )
     eff_health = health_checker or HttpOllamaHealthChecker()
     eff_repo = repo or SQLiteRepository(cfg.db_path)

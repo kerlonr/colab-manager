@@ -29,11 +29,11 @@ async def test_reconcile_on_startup_recovers_valid_and_stops_expired(
     live_port = allocate_ephemeral_port("127.0.0.1")
 
     # 1. Valid live session
-    rec_valid = sqlite_repo.record_session_start("valid-sess", "midas-batch-l4", "L4", 2.73)
+    rec_valid = sqlite_repo.record_session_start("valid-sess", "ollama-l4-batch", "L4", 2.73)
     sqlite_repo.save_managed_session(
         ManagedSession(
             session_name="valid-sess",
-            preset_id="midas-batch-l4",
+            preset_id="ollama-l4-batch",
             preset_name="Valid",
             gpu="L4",
             status=SessionStatus.RUNNING,
@@ -50,11 +50,11 @@ async def test_reconcile_on_startup_recovers_valid_and_stops_expired(
     )
 
     # 2. Idle-expired session
-    rec_idle = sqlite_repo.record_session_start("idle-sess", "midas-batch-l4", "L4", 2.73)
+    rec_idle = sqlite_repo.record_session_start("idle-sess", "ollama-l4-batch", "L4", 2.73)
     sqlite_repo.save_managed_session(
         ManagedSession(
             session_name="idle-sess",
-            preset_id="midas-batch-l4",
+            preset_id="ollama-l4-batch",
             preset_name="Idle",
             gpu="L4",
             status=SessionStatus.RUNNING,
@@ -68,11 +68,11 @@ async def test_reconcile_on_startup_recovers_valid_and_stops_expired(
     )
 
     # 3. Max-runtime-expired session (even with keep_alive=True!)
-    rec_max = sqlite_repo.record_session_start("max-sess", "midas-batch-l4", "L4", 2.73)
+    rec_max = sqlite_repo.record_session_start("max-sess", "ollama-l4-batch", "L4", 2.73)
     sqlite_repo.save_managed_session(
         ManagedSession(
             session_name="max-sess",
-            preset_id="midas-batch-l4",
+            preset_id="ollama-l4-batch",
             preset_name="Max",
             gpu="L4",
             status=SessionStatus.RUNNING,

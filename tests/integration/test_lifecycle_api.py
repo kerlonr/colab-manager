@@ -44,7 +44,13 @@ def test_presets_crud_and_index(
 
         res = client.get("/api/presets")
         assert res.status_code == 200
-        assert "midas-batch-l4" in res.json()["presets"]
+        assert "ollama-l4-batch" in res.json()["presets"]
+
+        single = client.get("/api/presets/ollama-l4-batch")
+        assert single.status_code == 200
+        assert single.json()["session"] == "batch-l4"
+        assert single.json()["gpu"] == "L4"
+        assert client.get("/api/presets/does-not-exist").status_code == 404
 
         up = client.post(
             "/api/presets/custom-t4",
@@ -73,7 +79,7 @@ def test_start_port_conflict_preflight_blocks_colab_new(
     sqlite_repo: SQLiteRepository,
 ) -> None:
     busy_port = allocate_ephemeral_port("127.0.0.1")
-    _set_preset_port(presets_store, "midas-batch-l4", busy_port)
+    _set_preset_port(presets_store, "ollama-l4-batch", busy_port)
 
     blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     blocker.bind(("127.0.0.1", busy_port))
@@ -89,7 +95,7 @@ def test_start_port_conflict_preflight_blocks_colab_new(
             start_monitor=False,
         )
         with TestClient(app) as client:
-            resp = client.post("/api/presets/midas-batch-l4/start")
+            resp = client.post("/api/presets/ollama-l4-batch/start")
             assert resp.status_code == 409
             # Must fail before calling `colab new`!
             assert fake_colab_client.create_calls == []
@@ -106,7 +112,7 @@ def test_async_start_reuse_and_idempotent_stop(
     sqlite_repo: SQLiteRepository,
 ) -> None:
     port = allocate_ephemeral_port("127.0.0.1")
-    _set_preset_port(presets_store, "midas-batch-l4", port)
+    _set_preset_port(presets_store, "ollama-l4-batch", port)
 
     app = create_app(
         settings=tmp_settings,
@@ -122,43 +128,51 @@ def test_async_start_reuse_and_idempotent_stop(
         assert client.post("/api/presets/does-not-exist/start").status_code == 404
 
         # Async start (wait=false) -> 202
-        start_resp = client.post("/api/presets/midas-batch-l4/start")
+        start_resp = client.post("/api/presets/ollama-l4-batch/start")
         assert start_resp.status_code == 202
-        assert start_resp.json()["session_name"] == "midas"
+        assert start_resp.json()["session_name"] == "batch-l4"
+        assert start_resp.json()["reused"] is False
 
         # Wait via synchronous call with reuse_if_running=true -> 200
         reuse_resp = client.post(
-            "/api/presets/midas-batch-l4/start?wait=true&reuse_if_running=true"
+            "/api/presets/ollama-l4-batch/start?wait=true&reuse_if_running=true"
         )
         assert reuse_resp.status_code == 200
         assert reuse_resp.json()["status"] == "running"
+        assert reuse_resp.json()["reused"] is True
         assert len(fake_colab_client.create_calls) == 1
 
+        # GET /api/sessions lists active managed session
+        sessions_list = client.get("/api/sessions")
+        assert sessions_list.status_code == 200
+        assert len(sessions_list.json()) == 1
+        assert sessions_list.json()[0]["session_name"] == "batch-l4"
+
         # reuse_if_running=false -> 409
-        conflict = client.post("/api/presets/midas-batch-l4/start?reuse_if_running=false")
+        conflict = client.post("/api/presets/ollama-l4-batch/start?reuse_if_running=false")
         assert conflict.status_code == 409
 
         # Keepalive, idle-timeout, touch
-        ka = client.post("/api/sessions/midas/keepalive", json={"enabled": True})
+        ka = client.post("/api/sessions/batch-l4/keepalive", json={"enabled": True})
         assert ka.status_code == 200
         assert ka.json()["keep_alive"] is True
 
-        it = client.post("/api/sessions/midas/idle-timeout", json={"minutes": 45})
+        it = client.post("/api/sessions/batch-l4/idle-timeout", json={"minutes": 45})
         assert it.status_code == 200
         assert it.json()["idle_timeout_min"] == 45
 
-        assert client.post("/api/sessions/midas/touch").status_code == 200
+        assert client.post("/api/sessions/batch-l4/touch").status_code == 200
 
         # Stop -> stopped, second stop -> already_stopped=True
-        s1 = client.post("/api/sessions/midas/stop")
+        s1 = client.post("/api/sessions/batch-l4/stop")
         assert s1.status_code == 200
         assert s1.json()["already_stopped"] is False
 
-        s2 = client.post("/api/sessions/midas/stop")
+        s2 = client.post("/api/sessions/batch-l4/stop")
         assert s2.status_code == 200
         assert s2.json()["already_stopped"] is True
 
-        s3 = client.post("/api/sessions/midas/stop?if_exists=false")
+        s3 = client.post("/api/sessions/batch-l4/stop?if_exists=false")
         assert s3.status_code == 404
 
         hist = client.get("/api/history?limit=10").json()["items"]
@@ -175,9 +189,9 @@ def test_adopt_existing_remote_session(
     sqlite_repo: SQLiteRepository,
 ) -> None:
     port = allocate_ephemeral_port("127.0.0.1")
-    _set_preset_port(presets_store, "midas-batch-l4", port)
-    fake_colab_client.remote_sessions["midas"] = RemoteSession(
-        session_name="midas",
+    _set_preset_port(presets_store, "ollama-l4-batch", port)
+    fake_colab_client.remote_sessions["batch-l4"] = RemoteSession(
+        session_name="batch-l4",
         runtime_id="rt-existing",
         hardware="L4",
         shape="standard",
@@ -196,13 +210,13 @@ def test_adopt_existing_remote_session(
     )
     with TestClient(app) as client:
         # adopt_existing=false -> 409
-        r_reject = client.post("/api/presets/midas-batch-l4/start?adopt_existing=false")
+        r_reject = client.post("/api/presets/ollama-l4-batch/start?adopt_existing=false")
         assert r_reject.status_code == 409
 
         # adopt_existing=true -> adopts without calling colab new
-        r_adopt = client.post("/api/presets/midas-batch-l4/start?wait=true&adopt_existing=true")
+        r_adopt = client.post("/api/presets/ollama-l4-batch/start?wait=true&adopt_existing=true")
         assert r_adopt.status_code == 200
         assert r_adopt.json()["status"] == "running"
         assert fake_colab_client.create_calls == []
         assert len(fake_colab_client.tunnel_calls) == 1
-        client.post("/api/sessions/midas/stop")
+        client.post("/api/sessions/batch-l4/stop")

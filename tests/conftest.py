@@ -13,15 +13,21 @@ from tests.fakes import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _bypass_proxy_for_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+
+
 @pytest.fixture
 def tmp_settings(tmp_path: Path) -> Settings:
     presets_path = tmp_path / "presets.yaml"
     presets_path.write_text(
         """presets:
-  midas-batch-l4:
-    name: "Midas Batch L4"
+  ollama-l4-batch:
+    name: "Ollama L4 Batch"
     description: "Test preset"
-    session: "midas"
+    session: "batch-l4"
     gpu: "L4"
     high_mem: false
     idle_timeout_min: 15
