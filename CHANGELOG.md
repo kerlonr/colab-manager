@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/thalesgmartins/colab-manager/compare/v0.2.0...v0.2.1) (2026-12-18)
+
+
+### Documentation
+
+* improve quickstart, Google OAuth2 setup, and token troubleshooting ([5b96a5f](https://github.com/thalesgmartins/colab-manager/commit/5b96a5f57cbc6b2c4181e816d889c3afbc0e960c))
+
 ## [0.2.0](https://github.com/thalesgmartins/colab-manager/compare/v0.1.0...v0.2.0) (2026-12-18)
 
 
