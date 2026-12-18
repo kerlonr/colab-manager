@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/thalesgmartins/colab-manager/compare/v0.1.0...v0.2.0) (2026-12-18)
+
+
+### Features
+
+* decouple standalone colab-manager with dual-plane auth and core resilience ([9802643](https://github.com/thalesgmartins/colab-manager/commit/980264347572689ad34f705f9ae8db5329277eb2))
+
 ## 0.1.0 (2026-12-16)
 
 
