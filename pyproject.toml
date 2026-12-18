@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "colab-manager"
-version = "0.2.0"
+version = "0.2.1"
 description = "Painel Web e API HTTP para gerenciar sessões de GPU do Google Colab, túneis Ollama, auto-stop por inatividade e histórico de consumo."
 readme = "README.md"
 requires-python = ">=3.12"
