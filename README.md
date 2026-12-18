@@ -41,7 +41,12 @@ O `colab-manager` separa explicitamente **quem pode controlar o gerenciador** de
 
 1. **Painel Web (acesso humano):**
    * Sessão mantida via **cookie `HttpOnly` assinado com HMAC** (`COLAB_SESSION_SECRET`, expiração configurável via `COLAB_SESSION_TTL_SEC`, padrão `86400`s).
-   * Pode autenticar informando uma chave de API válida no login do painel ou via **Google OAuth2 opcional** (`COLAB_GOOGLE_CLIENT_ID`, `COLAB_GOOGLE_CLIENT_SECRET`, `COLAB_GOOGLE_REDIRECT_URI`), restringindo o acesso aos endereços listados em `COLAB_ALLOWED_EMAILS`.
+   * Pode autenticar informando uma chave de API válida no login do painel ou via **Google OAuth2 opcional** (`COLAB_GOOGLE_CLIENT_ID`, `COLAB_GOOGLE_CLIENT_SECRET`, `COLAB_GOOGLE_REDIRECT_URI`).
+   * **Política *fail-closed* no Google OAuth2:** `COLAB_ALLOWED_EMAILS` é **obrigatório** quando o login Google estiver habilitado — se estiver vazio ou o e-mail não estiver verificado/listado, o login retorna `403 Forbidden`.
+   * **Configuração rápida no Google Cloud Console (opcional):**
+     1. Em *APIs & Services → Credentials*, crie um *OAuth 2.0 Client ID* do tipo **Web application**.
+     2. Adicione em *Authorized redirect URIs*: `http://localhost:8090/api/auth/google/callback` (ou o domínio/porta correspondente em produção).
+     3. Preencha `COLAB_GOOGLE_CLIENT_ID`, `COLAB_GOOGLE_CLIENT_SECRET`, `COLAB_GOOGLE_REDIRECT_URI` e `COLAB_ALLOWED_EMAILS=seu@email.com` no `.env`.
 2. **Clientes externos e automações (API HTTP / WebSocket):**
    * Autenticação via header `Authorization: Bearer <chave>` ou `X-API-Key: <chave>`.
    * Suporta a chave simples retrocompatível (`COLAB_MANAGER_API_KEY`) e **múltiplas chaves nomeadas** (`COLAB_MANAGER_API_KEYS="app1:troque-por-chave-1,app2:troque-por-chave-2"`), permitindo identificar e isolar cada aplicação consumidora.
@@ -56,9 +61,19 @@ O `colab-manager` separa explicitamente **quem pode controlar o gerenciador** de
 
 ---
 
-## 3. Configuração (`.env`), Docker & Desenvolvimento Local
+## 3. Quickstart, Configuração (`.env`), Docker & Desenvolvimento Local
 
-### Variáveis de ambiente
+### Passo 1 — Pré-requisitos e autenticação inicial no Google Colab
+
+Antes de subir o container (ou o servidor local), o host precisa ter uma chave SSH e as credenciais do `google-colab-cli` configuradas:
+
+```bash
+./setup.sh
+```
+
+O script instala `uv` e `google-colab-cli` (com `keyrings.alt`), garante `~/.ssh/id_ed25519` e executa `colab usage` para concluir o login inicial do Google Colab (salvando as credenciais em `~/.config/colab-cli` e `~/.local/share/python_keyring`, que são montados no container).
+
+### Passo 2 — Variáveis de ambiente (`.env`)
 
 Copie `.env.example` para `.env` e preencha apenas o necessário:
 
@@ -66,9 +81,9 @@ Copie `.env.example` para `.env` e preencha apenas o necessário:
 cp .env.example .env
 ```
 
-Consulte [`.env.example`](.env.example) para a lista completa de variáveis (`COLAB_MANAGER_API_KEY`, `COLAB_MANAGER_API_KEYS`, `COLAB_SESSION_SECRET`, `COLAB_SESSION_TTL_SEC`, `COLAB_AUTH_MODE`, `COLAB_GOOGLE_*`, `COLAB_ALLOWED_EMAILS`, `COLAB_PUBLIC_HOST`, `COLAB_PROXY_HOST`, `COLAB_PRESETS_PATH`, `COLAB_DB_PATH`, `COLAB_CLI_BIN`).
+Consulte [`.env.example`](.env.example) para a lista completa de variáveis (`COLAB_MANAGER_API_KEY`, `COLAB_MANAGER_API_KEYS`, `COLAB_SESSION_SECRET`, `COLAB_SESSION_TTL_SEC`, `COLAB_AUTH_MODE`, `COLAB_GOOGLE_*`, `COLAB_ALLOWED_EMAILS`, `COLAB_PUBLIC_HOST`, `COLAB_PROXY_HOST`, `COLAB_PRESETS_PATH`, `COLAB_DB_PATH`, `COLAB_BIN`/`COLAB_CLI_BIN`).
 
-### Docker Compose
+### Passo 3 — Subir com Docker Compose
 
 O `docker-compose.yml` usa `network_mode: host`, carrega `.env` automaticamente quando existir (`required: false`) e monta os volumes de configuração e persistência:
 
@@ -82,6 +97,13 @@ O `docker-compose.yml` usa `network_mode: host`, carrega `.env` automaticamente 
 docker compose up -d --build
 curl -fsS http://127.0.0.1:8090/healthz
 ```
+
+### Troubleshooting: Renovação de token do Google Colab
+
+Quando o banner do painel (ou `GET /api/colab/auth`) indicar token expirado ou ausente:
+
+* **Modo `oauth2` (padrão):** execute `colab usage` no host para reautenticar no navegador e clique em **Reverificar** no painel (ou chame `GET /api/colab/auth?refresh=true`). Se precisar trocar de conta, use **Limpar credenciais Colab** no painel (`POST /api/colab/auth/logout`) antes de rodar `colab usage`.
+* **Modo `adc`:** execute `gcloud auth application-default login --scopes=https://www.googleapis.com/auth/colaboratory` no host, defina `COLAB_AUTH_MODE=adc` no `.env` e descomente o volume `${HOME}/.config/gcloud:/root/.config/gcloud:ro` no `docker-compose.yml`.
 
 ### Hot-reload local
 
@@ -140,12 +162,16 @@ Campos suportados por cada entrada em `presets:` (validados por `PresetConfig` e
 Principais rotas expostas por `app.main:app`:
 
 * `GET /healthz` / `GET /api/health` — healthcheck público
-* `GET /api/colab/auth` — status e expiração da autenticação do Google Colab
-* `GET /api/overview?refresh=false` — saldo, taxa `/hr` e sessões ativas
+* `GET /api/auth/status` — estado de autenticação da sessão atual (público)
+* `POST /api/auth/login` / `POST /api/auth/logout` — login por API Key via cookie `HttpOnly` e encerramento de sessão
+* `GET /api/auth/google/login` / `GET /api/auth/google/callback` — fluxo opcional de login via Google OAuth2
+* `GET /api/colab/auth?refresh=false` — status e expiração da autenticação do Google Colab
+* `POST /api/colab/auth/logout` — limpa credenciais locais do `google-colab-cli`
+* `GET /api/overview?refresh=false` — saldo, taxa `/hr`, `colab_auth` e sessões ativas
 * `GET /api/events` — stream SSE em tempo real
-* `GET /api/presets` / `PUT /api/presets` / `POST /api/presets/{preset_id}` / `DELETE /api/presets/{preset_id}`
-* `POST /api/presets/{preset_id}/start?wait=true&timeout_sec=600` — sobe o preset e aguarda até `ready`
-* `GET /api/sessions/{session_name}` — detalhes da sessão ativa
+* `GET /api/presets` / `GET /api/presets/{preset_id}` / `PUT /api/presets` / `POST /api/presets/{preset_id}` / `DELETE /api/presets/{preset_id}`
+* `POST /api/presets/{preset_id}/start?wait=true&timeout_sec=600` — sobe o preset e aguarda até `ready` (retorna `reused` quando reutiliza sessão ativa)
+* `GET /api/sessions` / `GET /api/sessions/{session_name}` — lista ou detalha sessões ativas
 * `GET /api/sessions/{session_name}/health` — healthcheck sob demanda do serviço remoto
 * `POST /api/sessions/{session_name}/stop` — encerra túnel e VM no Colab
 * `POST /api/sessions/{session_name}/keepalive` — `{"enabled": true|false}`
