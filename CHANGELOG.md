@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/thalesgmartins/colab-manager/compare/v0.3.0...v0.3.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* use Google OIDC v1 userinfo endpoint and allow Ollama cross-host origins ([377c12f](https://github.com/thalesgmartins/colab-manager/commit/377c12fa205958d47a2dd87c8f9bedbba56daf09))
+
 ## [0.3.0](https://github.com/thalesgmartins/colab-manager/compare/v0.2.1...v0.3.0) (2026-12-19)
 
 
