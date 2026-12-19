@@ -507,7 +507,9 @@ export function applyOverview(data) {
   updateSegThumb(document.getElementById('main-tabs'));
 
   const left = fmtBalanceHours(u.balance, u.usage_rate);
-  const sub = activeCount > 0 ? (left ? `Saldo para cerca de ${left} neste ritmo` : '') : '';
+  const noBalance = u.balance != null && Number(u.balance) <= 0;
+  let sub = activeCount > 0 && left ? `Saldo para cerca de ${left} neste ritmo` : '';
+  if (noBalance) sub = 'Sem saldo de Compute Units: GPUs podem ser recusadas.';
   setText('dash-sub', sub);
   setText('quick-title', activeCount > 0 ? 'Iniciar outro ambiente' : 'Iniciar um ambiente');
 

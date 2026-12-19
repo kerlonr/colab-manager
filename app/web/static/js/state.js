@@ -202,7 +202,7 @@ export function fmtUnits(value, digits = 2) {
 export function fmtBalanceHours(balance, rate) {
   const b = Number(balance);
   const r = Number(rate);
-  if (!Number.isFinite(b) || !Number.isFinite(r) || r <= 0) return '';
+  if (!Number.isFinite(b) || !Number.isFinite(r) || b <= 0 || r <= 0) return '';
   const hours = b / r;
   if (hours >= 100) return `${Math.round(hours)} h`;
   if (hours >= 1) return `${hours.toFixed(1).replace('.', ',')} h`;

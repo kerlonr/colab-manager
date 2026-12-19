@@ -37,7 +37,7 @@ function costText(p) {
   const est = state.rateEstimates[p.gpu];
   if (est) return { label: 'Consumo estimado', value: `≈ ${est.toFixed(2)} units/h` };
   if (!p.gpu || p.gpu === 'none') return { label: 'Consumo', value: 'CPU, baixo' };
-  return { label: 'Consumo', value: 'Medido no 1º uso' };
+  return { label: 'Consumo', value: 'Conforme o Colab' };
 }
 
 function facts(p) {
