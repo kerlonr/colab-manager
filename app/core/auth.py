@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import time
 from typing import Any
@@ -12,8 +13,74 @@ from fastapi import Header, HTTPException, Query, Request, WebSocket, status
 
 from app.core.config import Settings
 
+logger = logging.getLogger(__name__)
+
 SESSION_COOKIE_NAME = "colab_manager_session"
 OAUTH_STATE_TTL_SEC = 600
+
+
+def is_https_request(request: Request) -> bool:
+    """Return True if the request arrived over HTTPS directly or via reverse proxy."""
+    if str(request.scope.get("scheme", "")).lower() == "https":
+        return True
+    if request.url.scheme.lower() == "https":
+        return True
+    forwarded_proto = request.headers.get("x-forwarded-proto", "")
+    return forwarded_proto.strip().lower().startswith("https")
+
+
+class LoginRateLimiter:
+    """In-memory sliding-window rate limiter for failed login attempts."""
+
+    def __init__(self, max_attempts: int = 10, window_sec: float = 60.0) -> None:
+        self.max_attempts = max_attempts
+        self.window_sec = window_sec
+        self._attempts: dict[str, list[float]] = {}
+
+    def _prune_key(self, key: str, now: float) -> list[float]:
+        cutoff = now - self.window_sec
+        entries = self._attempts.get(key)
+        if not entries:
+            return []
+        fresh = [ts for ts in entries if ts > cutoff]
+        if fresh:
+            self._attempts[key] = fresh
+        else:
+            self._attempts.pop(key, None)
+        return fresh
+
+    def _prune_all(self, now: float) -> None:
+        cutoff = now - self.window_sec
+        for existing_key in list(self._attempts):
+            fresh = [ts for ts in self._attempts[existing_key] if ts > cutoff]
+            if fresh:
+                self._attempts[existing_key] = fresh
+            else:
+                self._attempts.pop(existing_key, None)
+
+    def is_limited(self, key: str, *, now: float | None = None) -> bool:
+        """Return True if ``key`` has reached or exceeded the failure limit."""
+        ts = time.monotonic() if now is None else now
+        return len(self._prune_key(key, ts)) >= self.max_attempts
+
+    def check_and_record(self, key: str, *, now: float | None = None) -> bool:
+        """Check allowance and record a failed attempt, pruning expired entries.
+
+        Returns:
+            True when the attempt is within the limit and recorded; False when rate limited.
+        """
+        ts = time.monotonic() if now is None else now
+        self._prune_all(ts)
+        entries = self._attempts.get(key, [])
+        if len(entries) >= self.max_attempts:
+            return False
+        entries.append(ts)
+        self._attempts[key] = entries
+        return True
+
+    def reset(self, key: str) -> None:
+        """Clear recorded failed attempts for ``key``."""
+        self._attempts.pop(key, None)
 
 
 def _b64url_encode(data: bytes) -> str:
@@ -110,12 +177,12 @@ def resolve_api_key_client(settings: Settings, token: str | None) -> str | None:
     if not token:
         return None
     matched: str | None = None
-    api_keys = getattr(settings, "api_keys", {}) or {}
+    api_keys = settings.api_keys
     for client_id, expected in api_keys.items():
         if expected and secrets.compare_digest(expected, token) and matched is None:
             matched = client_id
 
-    legacy_key = getattr(settings, "api_key", "")
+    legacy_key = settings.api_key
     if (
         legacy_key
         and "default" not in api_keys
@@ -157,18 +224,19 @@ def derive_session_secret(settings: Settings) -> bytes:
     Returns:
         Secret key bytes suitable for HMAC-SHA256 signing.
     """
-    explicit = getattr(settings, "session_secret", "")
+    explicit = settings.session_secret
     if explicit:
         return explicit.encode("utf-8")
 
-    api_key = getattr(settings, "api_key", "")
-    api_keys = getattr(settings, "api_keys", {}) or {}
-    google_secret = getattr(settings, "google_client_secret", "")
+    logger.warning(
+        "COLAB_SESSION_SECRET não definido; derivando chave HMAC de sessão a partir dos "
+        "segredos configurados (defina COLAB_SESSION_SECRET explicitamente em produção)."
+    )
     parts = [
         "colab-manager-session-v1",
-        api_key,
-        *(f"{client_id}:{secret}" for client_id, secret in sorted(api_keys.items())),
-        google_secret,
+        settings.api_key,
+        *(f"{client_id}:{secret}" for client_id, secret in sorted(settings.api_keys.items())),
+        settings.google_client_secret,
     ]
     return hashlib.sha256("\x00".join(parts).encode("utf-8")).digest()
 
@@ -189,11 +257,10 @@ def create_session_token(settings: Settings, subject: str, auth_method: str) -> 
     """
     if not subject or not auth_method:
         raise ValueError("Session subject and auth_method must be non-empty.")
-    ttl = int(getattr(settings, "session_ttl_sec", 86400))
     payload = {
         "sub": subject,
         "method": auth_method,
-        "exp": time.time() + ttl,
+        "exp": time.time() + settings.session_ttl_sec,
     }
     payload_bytes = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     payload_b64 = _b64url_encode(payload_bytes)
@@ -219,6 +286,10 @@ def verify_session_token(settings: Settings, token: str | None) -> dict[str, Any
     method = payload.get("method")
     if not isinstance(sub, str) or not sub or not isinstance(method, str) or not method:
         return None
+    if method == "google":
+        allowed = {e.strip().lower() for e in settings.allowed_emails if e.strip()}
+        if not allowed or sub.strip().lower() not in allowed:
+            return None
     return payload
 
 
@@ -269,7 +340,7 @@ def verify_oauth_state(settings: Settings, state: str | None) -> bool:
 def _is_auth_enabled(settings: Settings | None) -> bool:
     if settings is None:
         return False
-    return bool(getattr(settings, "auth_enabled", bool(getattr(settings, "api_key", ""))))
+    return bool(settings.auth_enabled)
 
 
 def _authenticate_credentials(
@@ -330,7 +401,6 @@ async def require_http_auth(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing credentials.",
-            headers={"WWW-Authenticate": "Bearer"},
         )
     subject, auth_method = authenticated
     request.state.auth_subject = subject

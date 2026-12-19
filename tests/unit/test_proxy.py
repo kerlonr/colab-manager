@@ -147,3 +147,33 @@ async def test_activity_tcp_proxy_cancels_hung_sibling_after_eof() -> None:
         await proxy.close()
         backend.close()
         await backend.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_activity_tcp_proxy_backend_connect_failure_does_not_trigger_activity() -> None:
+    unused_port = allocate_ephemeral_port("127.0.0.1")
+    activity_hits = 0
+
+    def on_activity() -> None:
+        nonlocal activity_hits
+        activity_hits += 1
+
+    proxy = ActivityTcpProxy(
+        listen_host="127.0.0.1",
+        listen_port=0,
+        target_host="127.0.0.1",
+        target_port=unused_port,
+        on_activity=on_activity,
+        connect_timeout=0.5,
+    )
+    await proxy.start()
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", proxy.listen_port)
+        eof = await asyncio.wait_for(reader.read(), timeout=1.0)
+        assert eof == b""
+        writer.close()
+        await asyncio.sleep(0.02)
+        assert activity_hits == 0
+        assert proxy.active_connections == 0
+    finally:
+        await proxy.close()

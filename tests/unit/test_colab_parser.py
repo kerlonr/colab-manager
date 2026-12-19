@@ -5,12 +5,14 @@ import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fastapi import WebSocketDisconnect
 
 import app.infra.colab_client as colab_client_mod
+import app.infra.runner as runner_mod
 from app.domain.models import UsageSnapshot
 from app.infra.colab_client import (
     CliColabClient,
@@ -19,7 +21,7 @@ from app.infra.colab_client import (
     parse_colab_status,
     parse_colab_usage,
 )
-from app.infra.runner import SubprocessCommandRunner, SubprocessPtyProcess
+from app.infra.runner import SubprocessCommandRunner, SubprocessPtyProcess, _is_progress_line
 from app.services.terminal import PtyTerminalBridge
 from tests.fakes import FakeCommandRunner, FakePtyProcess
 
@@ -129,18 +131,18 @@ async def test_cli_colab_client_auth_mode_and_logout(tmp_path: Path) -> None:
     assert rc == 0
     assert runner.run_calls[-1]["args"] == ["colab", "logout"]
 
-    gcloud_client = CliColabClient(
+    adc_client = CliColabClient(
         runner,
         colab_bin="colab",
         control_socket_dir=tmp_path,
-        auth_mode="gcloud",
+        auth_mode="adc",
     )
-    await gcloud_client.get_usage()
-    assert runner.run_calls[-1]["args"] == ["colab", "--auth", "gcloud", "usage"]
-    await gcloud_client.logout()
-    assert runner.run_calls[-1]["args"] == ["colab", "--auth", "gcloud", "logout"]
-    term_cmd = gcloud_client.build_terminal_cmd("worker")
-    assert any("--auth gcloud" in part for part in term_cmd)
+    await adc_client.get_usage()
+    assert runner.run_calls[-1]["args"] == ["colab", "--auth", "adc", "usage"]
+    await adc_client.logout()
+    assert runner.run_calls[-1]["args"] == ["colab", "--auth", "adc", "logout"]
+    term_cmd = adc_client.build_terminal_cmd("worker")
+    assert any("--auth adc" in part for part in term_cmd)
 
 
 def test_classify_auth_status(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -170,7 +172,9 @@ def test_classify_auth_status(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
 
 
 @pytest.mark.asyncio
-async def test_subprocess_runner_cancellation_cleans_up_process() -> None:
+async def test_subprocess_runner_cancellation_cleans_up_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runner = SubprocessCommandRunner()
     orig_exec = asyncio.create_subprocess_exec
     spawned: list[asyncio.subprocess.Process] = []
@@ -180,34 +184,31 @@ async def test_subprocess_runner_cancellation_cleans_up_process() -> None:
         spawned.append(proc)
         return proc
 
-    orig_attr = asyncio.create_subprocess_exec
-    asyncio.create_subprocess_exec = tracked_exec
-    try:
-        task_run = asyncio.create_task(
-            runner.run([sys.executable, "-c", "import time; time.sleep(30)"], timeout=30.0)
-        )
-        await asyncio.sleep(0.08)
-        task_run.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task_run
-        assert len(spawned) == 1
-        assert spawned[0].returncode is not None
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", tracked_exec)
 
-        task_stream = asyncio.create_task(
-            runner.run_stream(
-                [sys.executable, "-c", "import time; time.sleep(30)"],
-                on_line=lambda _l: None,
-                timeout=30.0,
-            )
+    task_run = asyncio.create_task(
+        runner.run([sys.executable, "-c", "import time; time.sleep(30)"], timeout=30.0)
+    )
+    await asyncio.sleep(0.08)
+    task_run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task_run
+    assert len(spawned) == 1
+    assert spawned[0].returncode is not None
+
+    task_stream = asyncio.create_task(
+        runner.run_stream(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            on_line=lambda _l: None,
+            timeout=30.0,
         )
-        await asyncio.sleep(0.08)
-        task_stream.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task_stream
-        assert len(spawned) == 2
-        assert spawned[1].returncode is not None
-    finally:
-        asyncio.create_subprocess_exec = orig_attr
+    )
+    await asyncio.sleep(0.08)
+    task_stream.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task_stream
+    assert len(spawned) == 2
+    assert spawned[1].returncode is not None
 
 
 @pytest.mark.asyncio
@@ -260,3 +261,101 @@ async def test_pty_error_resilience_and_terminal_bridge_resize(
     assert fake_pty.resizes == [(10, 500)]
     assert fake_pty.written == [b"ls\n"]
     assert fake_pty.closed is True
+
+
+@pytest.mark.asyncio
+async def test_subprocess_runner_run_stream_caps_buffer_at_64kb() -> None:
+    runner = SubprocessCommandRunner()
+
+    no_newline_lines: list[str] = []
+    rc, tail = await runner.run_stream(
+        [sys.executable, "-c", "import sys; sys.stdout.write('A' * 150000)"],
+        on_line=no_newline_lines.append,
+        timeout=10.0,
+    )
+    assert rc == 0
+    assert len(no_newline_lines) == 1
+    assert len(no_newline_lines[0]) == 65536
+    assert len(tail) == 65536
+
+    with_trailing_lines: list[str] = []
+    rc2, _ = await runner.run_stream(
+        [sys.executable, "-c", "import sys; sys.stdout.write('B' * 150000 + '\\nafter\\n')"],
+        on_line=with_trailing_lines.append,
+        timeout=10.0,
+    )
+    assert rc2 == 0
+    assert with_trailing_lines == ["B" * 65536, "after"]
+
+
+@pytest.mark.asyncio
+async def test_pty_process_queue_is_bounded_and_drops_oldest() -> None:
+    runner = SubprocessCommandRunner()
+    pty_proc = runner.spawn_pty([sys.executable, "-c", "import time; time.sleep(0.2)"])
+    assert isinstance(pty_proc, SubprocessPtyProcess)
+    try:
+        assert pty_proc._queue.maxsize == 256
+        for i in range(260):
+            pty_proc._enqueue(str(i).encode("ascii"))
+        assert pty_proc._queue.qsize() == 256
+        first = pty_proc._queue.get_nowait()
+        assert first == b"4"
+    finally:
+        await asyncio.to_thread(pty_proc.close)
+
+
+@pytest.mark.asyncio
+async def test_subprocess_runner_timeout_returns_124() -> None:
+    runner = SubprocessCommandRunner()
+
+    rc_run, out_run, err_run = await runner.run(
+        [sys.executable, "-c", "import time; time.sleep(5)"],
+        timeout=0.05,
+    )
+    assert rc_run == 124
+    assert out_run == ""
+    assert "Timeout after 0.05s" in err_run
+
+    stream_lines: list[str] = []
+    rc_stream, tail_stream = await runner.run_stream(
+        [sys.executable, "-c", "import time; time.sleep(5)"],
+        on_line=stream_lines.append,
+        timeout=0.05,
+    )
+    assert rc_stream == 124
+    assert "Timeout after 0.05s" in tail_stream
+
+
+@pytest.mark.asyncio
+async def test_subprocess_runner_progress_line_throttling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert _is_progress_line("pulling manifest 45%") is True
+    assert _is_progress_line("### downloading weights") is True
+    assert _is_progress_line("downloading 45%") is False
+
+    ticks = iter([100.0, 100.5, 101.0, 102.5])
+    monkeypatch.setattr(
+        runner_mod,
+        "time",
+        SimpleNamespace(monotonic=lambda: next(ticks, 105.0)),
+    )
+
+    runner = SubprocessCommandRunner()
+    emitted: list[str] = []
+    script = (
+        "import sys; "
+        "sys.stdout.write('pulling layer 10%\\n"
+        "pulling layer 20%\\n"
+        "### step 1\\n"
+        "regular output\\n"
+        "pulling layer 90%\\n')"
+    )
+    rc, tail = await runner.run_stream(
+        [sys.executable, "-c", script],
+        on_line=emitted.append,
+        timeout=10.0,
+    )
+    assert rc == 0
+    assert emitted == ["pulling layer 10%", "regular output", "pulling layer 90%"]
+    assert tail == "pulling layer 10%\nregular output\npulling layer 90%"

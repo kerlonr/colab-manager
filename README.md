@@ -22,7 +22,7 @@ A interface web (`app/web/static/`) oferece 4 abas:
   * KPIs em tempo real (saldo de Compute Units, taxa `/hr`, sessões ativas, status de autenticação do Colab e gasto acumulado no histórico).
   * Indicador SSE ao vivo (`#sse-pill`) com atualização granular sem flicker (preserva seleção, foco e scroll).
   * **Stepper visual de 5 etapas** (`1. VM Colab` → `2. Bootstrap` → `3. Túnel` → `4. Healthcheck` → `5. Pronto`), destacando `failed_stage` em caso de falha.
-  * Controles por sessão: **Terminal Web (`xterm.js`)** com `Ctrl+Shift+C`/`Ctrl+Shift+V`, atalhos rápidos (`nvidia-smi`, `ollama ps`, `ollama list`, `tail -n 40 /tmp/ollama.log`, `df -h /content`, `clear`), `Reconectar`, `Reconectar (--force)`, ajuste de auto-stop, toggle de keep-alive e encerramento.
+  * Controles por sessão: **Terminal Web (`xterm.js`)** (com `Ctrl+Shift+C`/`Ctrl+Shift+V`, atalhos rápidos `nvidia-smi`, `ollama ps`, `ollama list`, `tail -n 40 /tmp/ollama.log`, `df -h /content`, `clear`, e botões `Reconectar` / `Reconectar (--force)` no cabeçalho do modal do terminal), além de ajuste independente de auto-stop, toggle de keep-alive e encerramento no card da sessão.
 * **Presets:**
   * Editor visual completo (GPUs `L4`, `T4`, `G4`, `A100`, `H100`, `none`, `local_port`/`remote_port`, `keep_alive_interval_min`, `max_runtime_min`, `ready_timeout_sec`, validação de slug).
   * Editor YAML direto (`presets.yaml`) com validação inline (HTTP 400 em caso de erro) e atalho `Ctrl+S` para salvar.
@@ -82,6 +82,8 @@ cp .env.example .env
 ```
 
 Consulte [`.env.example`](.env.example) para a lista completa de variáveis (`COLAB_MANAGER_API_KEY`, `COLAB_MANAGER_API_KEYS`, `COLAB_SESSION_SECRET`, `COLAB_SESSION_TTL_SEC`, `COLAB_AUTH_MODE`, `COLAB_GOOGLE_*`, `COLAB_ALLOWED_EMAILS`, `COLAB_PUBLIC_HOST`, `COLAB_PROXY_HOST`, `COLAB_PRESETS_PATH`, `COLAB_DB_PATH`, `COLAB_BIN`/`COLAB_CLI_BIN`).
+
+> **Nota de segurança (`COLAB_PROXY_HOST` e Auth):** o `.env.example` já vem com `COLAB_MANAGER_API_KEYS` e `COLAB_SESSION_SECRET` comentados (subindo em modo local aberto ao copiar para `.env`) e `COLAB_PROXY_HOST=127.0.0.1`, evitando expor o túnel Ollama sem autenticação na rede local ao usar `network_mode: host`. Para Docker Swarm ou redes overlay (ex.: `lab_lab_net`), defina `COLAB_PROXY_HOST=0.0.0.0` (e ative chaves de API/OAuth2).
 
 ### Passo 3 — Subir com Docker Compose
 
@@ -144,9 +146,9 @@ Campos suportados por cada entrada em `presets:` (validados por `PresetConfig` e
 | `session` | Nome da sessão no `google-colab-cli` (`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`) |
 | `gpu` | `T4`, `L4`, `G4`, `A100`, `H100` ou `none` (CPU) |
 | `high_mem` | `true` \| `false` |
-| `idle_timeout_min` | Minutos sem atividade antes do auto-stop (`0` = desativado) |
+| `idle_timeout_min` | Minutos sem atividade real (tráfego TCP no proxy / chamadas API `health` ou `touch`) antes do auto-stop (`0` = desativado). Funciona de forma independente do `keep_alive`. |
 | `max_runtime_min` | Limite máximo absoluto de execução em minutos (`0` = sem limite) |
-| `keep_alive` | `true` \| `false` (envia pings periódicos para manter a VM ativa) |
+| `keep_alive` | `true` \| `false` (envia pings periódicos para evitar que o Colab desconecte a VM por ociosidade do notebook, sem resetar o contador de `idle_timeout_min`) |
 | `keep_alive_interval_min` | Intervalo do ping em minutos quando `keep_alive: true` |
 | `local_port` | Porta local exposta no host (`0` desabilita túnel TCP) |
 | `remote_port` | Porta dentro da VM do Colab (`0` desabilita túnel TCP) |
@@ -239,6 +241,8 @@ curl -fsS -X POST \
 ---
 
 ## 6. Scripts CLI incluídos
+
+> Os scripts abaixo são utilitários CLI **avulsos** (independentes dos presets do `presets.yaml`) e operam por padrão sobre a sessão `COLAB_SESSION=ia`.
 
 | Script | O que faz |
 | :--- | :--- |

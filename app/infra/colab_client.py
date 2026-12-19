@@ -85,6 +85,56 @@ def parse_colab_status(raw_output: str) -> list[RemoteSession]:
     return sessions
 
 
+def classify_auth_status_from_probe(
+    usage: UsageSnapshot,
+    auth_mode: str = "oauth2",
+    ssh_key_found: bool = True,
+) -> dict[str, Any]:
+    """Classify Colab CLI and SSH authentication health from a usage probe."""
+    if usage.error:
+        err = usage.error.strip()
+        err_low = err.lower()
+        expired_kw = ("expired", "refresh", "invalid_grant", "revoked")
+        missing_kw = (
+            "not authenticated",
+            "not logged in",
+            "login",
+            "credentials",
+            "missing",
+            "no token",
+            "unauthorized",
+        )
+        if any(kw in err_low for kw in expired_kw):
+            status = "expired"
+        elif any(kw in err_low for kw in missing_kw):
+            status = "missing"
+        elif "token" in err_low:
+            status = "expired"
+        else:
+            status = "error"
+        return {
+            "status": status,
+            "auth_mode": auth_mode,
+            "ssh_key_found": ssh_key_found,
+            "detail": err,
+        }
+
+    if not ssh_key_found:
+        return {
+            "status": "ssh_missing",
+            "auth_mode": auth_mode,
+            "ssh_key_found": False,
+            "detail": "Nenhuma chave SSH encontrada em ~/.ssh (id_ed25519, id_ecdsa, id_rsa).",
+        }
+
+    return {
+        "status": "ok",
+        "auth_mode": auth_mode,
+        "ssh_key_found": True,
+        "detail": "Autenticacao Colab e chave SSH OK.",
+    }
+
+
 def build_bootstrap_script(
     *,
     ollama_model: str = "",
@@ -311,50 +361,11 @@ class CliColabClient:
 
     def classify_auth_status(self, usage: UsageSnapshot) -> dict[str, Any]:
         """Classify Colab CLI and SSH authentication health from a UsageSnapshot."""
-        ssh_key = find_ssh_identity()
-        ssh_key_found = ssh_key is not None
-        if usage.error:
-            err = usage.error.strip()
-            err_low = err.lower()
-            expired_kw = ("expired", "refresh", "invalid_grant", "revoked")
-            missing_kw = (
-                "not authenticated",
-                "not logged in",
-                "login",
-                "credentials",
-                "missing",
-                "no token",
-                "unauthorized",
-            )
-            if any(kw in err_low for kw in expired_kw):
-                status = "expired"
-            elif any(kw in err_low for kw in missing_kw):
-                status = "missing"
-            elif "token" in err_low:
-                status = "expired"
-            else:
-                status = "error"
-            return {
-                "status": status,
-                "auth_mode": self.auth_mode,
-                "ssh_key_found": ssh_key_found,
-                "detail": err,
-            }
-
-        if not ssh_key_found:
-            return {
-                "status": "ssh_missing",
-                "auth_mode": self.auth_mode,
-                "ssh_key_found": False,
-                "detail": "Nenhuma chave SSH encontrada em ~/.ssh (id_ed25519, id_ecdsa, id_rsa).",
-            }
-
-        return {
-            "status": "ok",
-            "auth_mode": self.auth_mode,
-            "ssh_key_found": True,
-            "detail": "Autenticacao Colab e chave SSH OK.",
-        }
+        return classify_auth_status_from_probe(
+            usage,
+            auth_mode=self.auth_mode,
+            ssh_key_found=find_ssh_identity() is not None,
+        )
 
     async def create_session(
         self,

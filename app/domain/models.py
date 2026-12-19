@@ -133,6 +133,7 @@ class ManagedSession:
     rate_per_hour: float = 0.0
     db_record_id: int | None = None
     error_message: str = ""
+    started_by: str = ""
     active_connections: int = 0
     ollama_ready: bool = False
     public_host: str = "127.0.0.1"
@@ -201,11 +202,7 @@ class ManagedSession:
         elapsed_sec = max(0.0, now - self.started_at)
         idle_sec = max(0.0, now - self.last_activity_at)
         idle_remaining_sec: float | None = None
-        if (
-            not self.keep_alive
-            and self.idle_timeout_min > 0
-            and self.status == SessionStatus.RUNNING
-        ):
+        if self.idle_timeout_min > 0 and self.status == SessionStatus.RUNNING:
             idle_remaining_sec = max(0.0, self.idle_timeout_min * 60.0 - idle_sec)
 
         max_runtime_remaining_sec: float | None = None
@@ -248,6 +245,7 @@ class ManagedSession:
             "rate_per_hour": self.rate_per_hour,
             "estimated_units": est_units,
             "error_message": self.error_message,
+            "started_by": self.started_by,
             "tunnel_alive": self.tunnel_alive,
             "logs": list(self.logs),
         }

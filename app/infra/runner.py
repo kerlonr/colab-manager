@@ -19,6 +19,19 @@ from app.domain.models import ANSI_RE
 
 logger = logging.getLogger(__name__)
 
+_MAX_PTY_QUEUE_SIZE = 256
+_MAX_STREAM_BUFFER_BYTES = 65536
+
+
+def _find_line_sep(buf: bytes) -> int:
+    idx_n = buf.find(b"\n")
+    idx_r = buf.find(b"\r")
+    if idx_n == -1:
+        return idx_r
+    if idx_r == -1:
+        return idx_n
+    return min(idx_n, idx_r)
+
 
 class ManagedProcess(Protocol):
     """Protocol for long-running background subprocesses (e.g. SSH tunnels)."""
@@ -33,6 +46,8 @@ class ManagedProcess(Protocol):
     def kill(self) -> None: ...
 
     async def read_stderr(self) -> bytes: ...
+
+    async def read_stderr_chunk(self, size: int = 4096) -> bytes: ...
 
 
 class PtyProcess(Protocol):
@@ -109,6 +124,12 @@ class SubprocessManagedProcess:
             return b""
         return await self._proc.stderr.read()
 
+    async def read_stderr_chunk(self, size: int = 4096) -> bytes:
+        """Read up to ``size`` bytes from subprocess stderr, returning ``b""`` on EOF."""
+        if self._proc.stderr is None:
+            return b""
+        return await self._proc.stderr.read(size)
+
 
 class SubprocessPtyProcess:
     """PtyProcess backed by pty.openpty() + subprocess.Popen."""
@@ -144,11 +165,18 @@ class SubprocessPtyProcess:
         self._master_fd: int | None = master_fd
         self._loop = asyncio.get_running_loop()
         self._loop_thread_id = threading.get_ident()
-        self._queue: asyncio.Queue[bytes | None] = asyncio.Queue()
+        self._queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=_MAX_PTY_QUEUE_SIZE)
         self._eof = False
         self._closed = False
         self._close_lock = threading.Lock()
         self._loop.add_reader(master_fd, self._on_readable)
+
+    def _enqueue(self, item: bytes | None) -> None:
+        if self._queue.full():
+            with contextlib.suppress(asyncio.QueueEmpty):
+                self._queue.get_nowait()
+        with contextlib.suppress(asyncio.QueueFull):
+            self._queue.put_nowait(item)
 
     def _on_readable(self) -> None:
         if self._master_fd is None or self._closed:
@@ -157,12 +185,12 @@ class SubprocessPtyProcess:
             data = os.read(self._master_fd, 4096)
             if not data:
                 self._remove_reader()
-                self._queue.put_nowait(None)
+                self._enqueue(None)
             else:
-                self._queue.put_nowait(data)
+                self._enqueue(data)
         except OSError:
             self._remove_reader()
-            self._queue.put_nowait(None)
+            self._enqueue(None)
 
     def _remove_reader(self) -> None:
         fd = self._master_fd
@@ -352,38 +380,47 @@ class SubprocessCommandRunner:
             nonlocal last_progress_ts
             assert proc.stdout is not None
             buf = b""
+            dropping_line = False
+
+            def _emit_line(line_b: bytes, *, throttle_progress: bool = True) -> None:
+                nonlocal last_progress_ts
+                if len(line_b) > _MAX_STREAM_BUFFER_BYTES:
+                    line_b = line_b[:_MAX_STREAM_BUFFER_BYTES]
+                text = ANSI_RE.sub("", line_b.decode("utf-8", errors="replace")).strip()
+                if not text:
+                    return
+                if throttle_progress and _is_progress_line(text):
+                    now = time.monotonic()
+                    if now - last_progress_ts < 2.0:
+                        return
+                    last_progress_ts = now
+                tail.append(text)
+                on_line(text)
+
             while True:
                 chunk = await proc.stdout.read(2048)
                 if not chunk:
                     break
+                if dropping_line:
+                    sep = _find_line_sep(chunk)
+                    if sep == -1:
+                        continue
+                    chunk = chunk[sep + 1 :]
+                    dropping_line = False
+                    if not chunk:
+                        continue
                 buf += chunk
-                while b"\n" in buf or b"\r" in buf:
-                    idx_n = buf.find(b"\n")
-                    idx_r = buf.find(b"\r")
-                    if idx_n == -1:
-                        sep = idx_r
-                    elif idx_r == -1:
-                        sep = idx_n
-                    else:
-                        sep = min(idx_n, idx_r)
+                while (sep := _find_line_sep(buf)) != -1:
                     line_b = buf[:sep]
                     buf = buf[sep + 1 :]
-                    text = ANSI_RE.sub("", line_b.decode("utf-8", errors="replace")).strip()
-                    if not text:
-                        continue
-                    now = time.monotonic()
-                    if _is_progress_line(text):
-                        if now - last_progress_ts < 2.0:
-                            continue
-                        last_progress_ts = now
-                    tail.append(text)
-                    on_line(text)
+                    _emit_line(line_b)
+                if len(buf) > _MAX_STREAM_BUFFER_BYTES:
+                    _emit_line(buf[:_MAX_STREAM_BUFFER_BYTES])
+                    buf = b""
+                    dropping_line = True
 
             if buf.strip():
-                text = ANSI_RE.sub("", buf.decode("utf-8", errors="replace")).strip()
-                if text:
-                    tail.append(text)
-                    on_line(text)
+                _emit_line(buf, throttle_progress=False)
 
         try:
             if stdin_text is not None and proc.stdin is not None:

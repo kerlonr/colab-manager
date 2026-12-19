@@ -75,7 +75,7 @@ class Settings:
     api_key: str = ""
     colab_bin: str = ""
     public_host: str = "127.0.0.1"
-    proxy_bind_host: str = "0.0.0.0"
+    proxy_bind_host: str = "127.0.0.1"
     control_socket_dir: Path = Path("/tmp")
     monitor_interval_sec: float = 15.0
     colab_sync_ticks: int = 3
@@ -157,7 +157,9 @@ class Settings:
                 or os.environ.get("COLAB_CLI_BIN", "").strip()
             ),
             public_host=os.environ.get("COLAB_PUBLIC_HOST", "127.0.0.1").strip() or "127.0.0.1",
-            proxy_bind_host=os.environ.get("COLAB_PROXY_HOST", "0.0.0.0").strip() or "0.0.0.0",
+            proxy_bind_host=(
+                os.environ.get("COLAB_PROXY_HOST", "127.0.0.1").strip() or "127.0.0.1"
+            ),
             control_socket_dir=control_dir,
             monitor_interval_sec=max(0.05, _env_float("COLAB_MONITOR_INTERVAL_SEC", 15.0)),
             colab_sync_ticks=max(1, _env_int("COLAB_SYNC_TICKS", 3)),

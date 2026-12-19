@@ -25,7 +25,7 @@ presets:
     high_mem: false
     idle_timeout_min: 10
     max_runtime_min: 180
-    keep_alive: true
+    keep_alive: false
     keep_alive_interval_min: 10
     local_port: 11434
     remote_port: 11434

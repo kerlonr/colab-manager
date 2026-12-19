@@ -22,6 +22,7 @@ class FakeManagedProcess:
     ) -> None:
         self._returncode: int | None = exit_immediately
         self._stderr = stderr
+        self._stderr_offset = 0
         self._wait_event = asyncio.Event()
         if exit_immediately is not None:
             self._wait_event.set()
@@ -35,6 +36,7 @@ class FakeManagedProcess:
 
     def crash(self, code: int = 1, stderr: bytes = b"tunnel crashed") -> None:
         self._stderr = stderr
+        self._stderr_offset = 0
         self._returncode = code
         self._wait_event.set()
         if self._on_close:
@@ -62,6 +64,17 @@ class FakeManagedProcess:
 
     async def read_stderr(self) -> bytes:
         return self._stderr
+
+    async def read_stderr_chunk(self, size: int = 4096) -> bytes:
+        """Read up to ``size`` bytes from buffered stderr, waiting until exit if still alive."""
+        if self._stderr_offset >= len(self._stderr):
+            if self._returncode is None:
+                await self._wait_event.wait()
+            if self._stderr_offset >= len(self._stderr):
+                return b""
+        chunk = self._stderr[self._stderr_offset : self._stderr_offset + size]
+        self._stderr_offset += len(chunk)
+        return chunk
 
 
 class FakePtyProcess:

@@ -39,7 +39,9 @@ class SQLiteRepository:
                     rate_per_hour REAL DEFAULT 0.0,
                     estimated_units REAL DEFAULT 0.0,
                     stop_reason TEXT,
-                    status TEXT NOT NULL DEFAULT 'running'
+                    status TEXT NOT NULL DEFAULT 'running',
+                    started_by TEXT NOT NULL DEFAULT '',
+                    stopped_by TEXT NOT NULL DEFAULT ''
                 )
                 """
             )
@@ -65,10 +67,40 @@ class SQLiteRepository:
                     ollama_model TEXT NOT NULL DEFAULT '',
                     rate_per_hour REAL NOT NULL DEFAULT 0.0,
                     db_record_id INTEGER,
+                    failed_stage TEXT NOT NULL DEFAULT '',
+                    error_message TEXT NOT NULL DEFAULT '',
+                    started_by TEXT NOT NULL DEFAULT '',
                     updated_at REAL NOT NULL
                 )
                 """
             )
+            managed_cols = {
+                str(row[1])
+                for row in conn.execute("PRAGMA table_info(managed_sessions)").fetchall()
+            }
+            if "failed_stage" not in managed_cols:
+                conn.execute(
+                    "ALTER TABLE managed_sessions ADD COLUMN failed_stage TEXT NOT NULL DEFAULT ''"
+                )
+            if "error_message" not in managed_cols:
+                conn.execute(
+                    "ALTER TABLE managed_sessions ADD COLUMN error_message TEXT NOT NULL DEFAULT ''"
+                )
+            if "started_by" not in managed_cols:
+                conn.execute(
+                    "ALTER TABLE managed_sessions ADD COLUMN started_by TEXT NOT NULL DEFAULT ''"
+                )
+            history_cols = {
+                str(row[1]) for row in conn.execute("PRAGMA table_info(session_history)").fetchall()
+            }
+            if "started_by" not in history_cols:
+                conn.execute(
+                    "ALTER TABLE session_history ADD COLUMN started_by TEXT NOT NULL DEFAULT ''"
+                )
+            if "stopped_by" not in history_cols:
+                conn.execute(
+                    "ALTER TABLE session_history ADD COLUMN stopped_by TEXT NOT NULL DEFAULT ''"
+                )
             conn.commit()
 
     def record_session_start(
@@ -77,16 +109,17 @@ class SQLiteRepository:
         preset_id: str | None,
         gpu: str,
         rate_per_hour: float = 0.0,
+        started_by: str = "",
     ) -> int:
         now = time.time()
         with contextlib.closing(self._connect()) as conn, conn:
             cur = conn.execute(
                 """
                 INSERT INTO session_history (
-                    session_name, preset_id, gpu, started_at, rate_per_hour, status
-                ) VALUES (?, ?, ?, ?, ?, 'running')
+                    session_name, preset_id, gpu, started_at, rate_per_hour, status, started_by
+                ) VALUES (?, ?, ?, ?, ?, 'running', ?)
                 """,
-                (session_name, preset_id, gpu, now, rate_per_hour),
+                (session_name, preset_id, gpu, now, rate_per_hour, started_by),
             )
             conn.commit()
             assert cur.lastrowid is not None
@@ -106,6 +139,7 @@ class SQLiteRepository:
         session_name: str,
         stop_reason: str,
         rate_per_hour: float = 0.0,
+        stopped_by: str = "",
     ) -> None:
         now = time.time()
         with contextlib.closing(self._connect()) as conn, conn:
@@ -123,10 +157,10 @@ class SQLiteRepository:
                         """
                         UPDATE session_history
                         SET ended_at = ?, duration_sec = ?, rate_per_hour = ?,
-                            estimated_units = ?, stop_reason = ?, status = 'stopped'
+                            estimated_units = ?, stop_reason = ?, stopped_by = ?, status = 'stopped'
                         WHERE id = ?
                         """,
-                        (now, duration, eff_rate, est_units, stop_reason, record_id),
+                        (now, duration, eff_rate, est_units, stop_reason, stopped_by, record_id),
                     )
                     conn.commit()
                     return
@@ -144,10 +178,10 @@ class SQLiteRepository:
                     """
                     UPDATE session_history
                     SET ended_at = ?, duration_sec = ?, rate_per_hour = ?,
-                        estimated_units = ?, stop_reason = ?, status = 'stopped'
+                        estimated_units = ?, stop_reason = ?, stopped_by = ?, status = 'stopped'
                     WHERE id = ?
                     """,
-                    (now, duration, eff_rate, est_units, stop_reason, rid),
+                    (now, duration, eff_rate, est_units, stop_reason, stopped_by, rid),
                 )
             conn.commit()
 
@@ -180,17 +214,40 @@ class SQLiteRepository:
             conn.commit()
         return closed
 
-    def list_history(self, limit: int = 30) -> list[dict[str, Any]]:
+    def list_history(
+        self,
+        limit: int = 30,
+        preset_id: str | None = None,
+        gpu: str | None = None,
+        stop_reason: str | None = None,
+        actor: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if preset_id and preset_id.strip():
+            clauses.append("preset_id = ?")
+            params.append(preset_id.strip())
+        if gpu and gpu.strip():
+            clauses.append("LOWER(gpu) = LOWER(?)")
+            params.append(gpu.strip())
+        if stop_reason and stop_reason.strip():
+            clauses.append("stop_reason = ?")
+            params.append(stop_reason.strip())
+        if actor and actor.strip():
+            eff_actor = actor.strip()
+            clauses.append("(started_by = ? OR stopped_by = ?)")
+            params.extend([eff_actor, eff_actor])
+
+        query_parts = ["SELECT * FROM session_history"]
+        if clauses:
+            query_parts.append(f"WHERE {' AND '.join(clauses)}")
+        query_parts.append("ORDER BY id DESC LIMIT ?")
+        params.append(limit)
+        query = " ".join(query_parts)
+
         with contextlib.closing(self._connect()) as conn, conn:
             conn.row_factory = sqlite3.Row
-            rows = conn.execute(
-                """
-                SELECT * FROM session_history
-                ORDER BY id DESC
-                LIMIT ?
-                """,
-                (limit,),
-            ).fetchall()
+            rows = conn.execute(query, params).fetchall()
             return [dict(r) for r in rows]
 
     def get_total_estimated_units(self) -> float:
@@ -211,8 +268,9 @@ class SQLiteRepository:
                     started_at, last_activity_at, last_ping_at, idle_timeout_min,
                     max_runtime_min, keep_alive, keep_alive_interval_min,
                     local_port, remote_port, internal_tunnel_port, ollama_model,
-                    rate_per_hour, db_record_id, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    rate_per_hour, db_record_id, failed_stage, error_message,
+                    started_by, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(session_name) DO UPDATE SET
                     preset_id = excluded.preset_id,
                     preset_name = excluded.preset_name,
@@ -232,6 +290,9 @@ class SQLiteRepository:
                     ollama_model = excluded.ollama_model,
                     rate_per_hour = excluded.rate_per_hour,
                     db_record_id = excluded.db_record_id,
+                    failed_stage = excluded.failed_stage,
+                    error_message = excluded.error_message,
+                    started_by = excluded.started_by,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -254,6 +315,9 @@ class SQLiteRepository:
                     session.ollama_model,
                     session.rate_per_hour,
                     session.db_record_id,
+                    session.failed_stage or "",
+                    session.error_message or "",
+                    session.started_by or "",
                     now,
                 ),
             )

@@ -37,12 +37,16 @@ def test_sqlite_wal_history_and_managed_sessions(tmp_path: Path) -> None:
         ollama_model="qwen3:14b",
         rate_per_hour=3.0,
         db_record_id=rec_id,
+        failed_stage="healthcheck",
+        error_message="Ollama down",
     )
     repo.save_managed_session(sess)
     rows = repo.list_managed_sessions()
     assert len(rows) == 1
     assert rows[0]["session_name"] == "worker"
     assert rows[0]["max_runtime_min"] == 120
+    assert rows[0]["failed_stage"] == "healthcheck"
+    assert rows[0]["error_message"] == "Ollama down"
 
     repo.record_session_end(rec_id, "worker", "manual", 3.0)
     history = repo.list_history(limit=10)
@@ -105,3 +109,69 @@ def test_sqlite_connections_are_deterministically_closed(tmp_path: Path) -> None
     for conn in opened:
         with pytest.raises(sqlite3.ProgrammingError, match="closed"):
             conn.execute("SELECT 1")
+
+
+def test_sqlite_init_db_migrates_legacy_managed_sessions_idempotently(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE managed_sessions (
+                session_name TEXT PRIMARY KEY,
+                preset_id TEXT,
+                preset_name TEXT NOT NULL,
+                gpu TEXT NOT NULL,
+                status TEXT NOT NULL,
+                stage TEXT NOT NULL,
+                started_at REAL NOT NULL,
+                last_activity_at REAL NOT NULL,
+                last_ping_at REAL NOT NULL,
+                idle_timeout_min INTEGER NOT NULL DEFAULT 30,
+                max_runtime_min INTEGER NOT NULL DEFAULT 0,
+                keep_alive INTEGER NOT NULL DEFAULT 0,
+                keep_alive_interval_min INTEGER NOT NULL DEFAULT 10,
+                local_port INTEGER NOT NULL DEFAULT 0,
+                remote_port INTEGER NOT NULL DEFAULT 0,
+                internal_tunnel_port INTEGER NOT NULL DEFAULT 0,
+                ollama_model TEXT NOT NULL DEFAULT '',
+                rate_per_hour REAL NOT NULL DEFAULT 0.0,
+                db_record_id INTEGER,
+                updated_at REAL NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO managed_sessions (
+                session_name, preset_id, preset_name, gpu, status, stage,
+                started_at, last_activity_at, last_ping_at, updated_at
+            ) VALUES ('legacy-1', NULL, 'Legacy', 'T4', 'running', 'ready', 1.0, 1.0, 1.0, 1.0)
+            """
+        )
+        conn.commit()
+
+    repo = SQLiteRepository(db_path)
+    repo.init_db()
+    repo.init_db()
+
+    rows = repo.list_managed_sessions()
+    assert len(rows) == 1
+    assert rows[0]["session_name"] == "legacy-1"
+    assert rows[0]["failed_stage"] == ""
+    assert rows[0]["error_message"] == ""
+
+    repo.save_managed_session(
+        ManagedSession(
+            session_name="legacy-1",
+            preset_id=None,
+            preset_name="Legacy",
+            gpu="T4",
+            status="error",
+            stage="error",
+            failed_stage="tunneling",
+            error_message="SSH failed",
+        )
+    )
+    updated = repo.list_managed_sessions()
+    assert updated[0]["failed_stage"] == "tunneling"
+    assert updated[0]["error_message"] == "SSH failed"

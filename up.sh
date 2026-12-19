@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Script CLI avulso (independente dos presets em presets.yaml).
+# Por padrão utiliza a sessão 'ia' (sobrescreva com COLAB_SESSION ou -s/--session).
 SESSION_NAME="${COLAB_SESSION:-ia}"
 SSH_HOST="${COLAB_SSH_HOST:-colab-ia}"
 GPU_TYPE="${COLAB_GPU:-T4}"

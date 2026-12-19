@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import logging
 import socket
 from collections.abc import Callable
+
+logger = logging.getLogger(__name__)
 
 
 def check_port_available(host: str, port: int) -> bool:
@@ -54,7 +56,7 @@ class ActivityTcpProxy:
         self._on_connections_change = on_connections_change
         self.connect_timeout = connect_timeout
         self.half_close_timeout = half_close_timeout
-        self._server: asyncio.AbstractServer | None = None
+        self._server: asyncio.Server | None = None
         self._active_connections = 0
         self._conn_tasks: set[asyncio.Task[None]] = set()
 
@@ -94,7 +96,6 @@ class ActivityTcpProxy:
         client_reader: asyncio.StreamReader,
         client_writer: asyncio.StreamWriter,
     ) -> None:
-        self._on_activity()
         self._set_connections(1)
         remote_writer: asyncio.StreamWriter | None = None
         try:
@@ -102,6 +103,7 @@ class ActivityTcpProxy:
                 asyncio.open_connection(self.target_host, self.target_port),
                 timeout=self.connect_timeout,
             )
+            self._on_activity()
 
             async def pipe(
                 src: asyncio.StreamReader,
@@ -118,8 +120,15 @@ class ActivityTcpProxy:
                     if dst.can_write_eof() and not dst.is_closing():
                         dst.write_eof()
                         await dst.drain()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug(
+                        "Proxy pipe closed (%s:%d -> %s:%d): %s",
+                        self.listen_host,
+                        self.listen_port,
+                        self.target_host,
+                        self.target_port,
+                        exc,
+                    )
 
             c2r = asyncio.create_task(pipe(client_reader, remote_writer))
             r2c = asyncio.create_task(pipe(remote_reader, client_writer))
@@ -140,20 +149,31 @@ class ActivityTcpProxy:
                     if not task.done():
                         task.cancel()
                 await asyncio.gather(c2r, r2c, return_exceptions=True)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                "Proxy connection failed (%s:%d -> %s:%d): %s",
+                self.listen_host,
+                self.listen_port,
+                self.target_host,
+                self.target_port,
+                exc,
+            )
         finally:
             for writer in (remote_writer, client_writer):
                 if writer is not None and not writer.is_closing():
-                    with contextlib.suppress(Exception):
+                    try:
                         writer.close()
+                    except Exception as exc:
+                        logger.debug("Error closing proxy writer: %s", exc)
             self._set_connections(-1)
 
     async def close(self) -> None:
         if self._server is not None:
             self._server.close()
-            with contextlib.suppress(Exception):
+            try:
                 await self._server.wait_closed()
+            except Exception as exc:
+                logger.debug("Error waiting for proxy server close: %s", exc)
             self._server = None
         for task in list(self._conn_tasks):
             task.cancel()

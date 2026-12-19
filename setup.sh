@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Script CLI avulso (independente dos presets em presets.yaml).
+# Por padrão utiliza a sessão 'ia' (sobrescreva com COLAB_SESSION).
 SESSION_NAME="${COLAB_SESSION:-ia}"
 SSH_HOST="${COLAB_SSH_HOST:-colab-ia}"
 SSH_CONFIG="$HOME/.ssh/config"

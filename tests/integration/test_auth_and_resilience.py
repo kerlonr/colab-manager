@@ -183,22 +183,30 @@ def test_google_oauth_login_and_callback_flow(
         state = qs["state"][0]
         assert client.cookies.get("colab_oauth_state") == state
 
-        # Invalid state -> 400
+        # Invalid state -> 400 and clears oauth state cookie
         bad_cb = client.get(
             f"/api/auth/google/callback?code=c1&state={state}tamper",
             follow_redirects=False,
         )
         assert bad_cb.status_code == 400
+        assert "colab_oauth_state=" in bad_cb.headers.get("set-cookie", "")
+        assert "colab_oauth_state" not in client.cookies
 
-        # Disallowed email -> 403
+        # Fresh state for disallowed email -> 403 and clears oauth state cookie
+        login_res = client.get("/api/auth/google/login", follow_redirects=False)
+        state = parse_qs(urlparse(login_res.headers["location"]).query)["state"][0]
         mock_email = "intruder@example.com"
         forbidden_cb = client.get(
             f"/api/auth/google/callback?code=c1&state={state}",
             follow_redirects=False,
         )
         assert forbidden_cb.status_code == 403
+        assert "colab_oauth_state=" in forbidden_cb.headers.get("set-cookie", "")
+        assert "colab_oauth_state" not in client.cookies
 
-        # Allowed email -> 302 to / and session cookie set
+        # Fresh state for allowed email -> 302 to / and session cookie set
+        login_res = client.get("/api/auth/google/login", follow_redirects=False)
+        state = parse_qs(urlparse(login_res.headers["location"]).query)["state"][0]
         mock_email = "Allowed@Example.com"
         ok_cb = client.get(
             f"/api/auth/google/callback?code=c1&state={state}",
@@ -207,12 +215,144 @@ def test_google_oauth_login_and_callback_flow(
         assert ok_cb.status_code == 302
         assert ok_cb.headers["location"] == "/"
         assert SESSION_COOKIE_NAME in client.cookies
+        assert "colab_oauth_state" not in client.cookies
 
         st = client.get("/api/auth/status")
         assert st.status_code == 200
         assert st.json()["authenticated"] is True
         assert st.json()["subject"] == "allowed@example.com"
         assert st.json()["auth_method"] == "google"
+
+
+def test_google_oauth_callback_invalid_json_returns_502_and_clears_cookie(
+    tmp_settings: Settings,
+    presets_store: PresetsStore,
+    fake_colab_client: FakeColabClient,
+    fake_runner: FakeCommandRunner,
+    fake_health_checker: FakeOllamaHealthChecker,
+    sqlite_repo: SQLiteRepository,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    oauth_cfg = replace(
+        tmp_settings,
+        session_secret="oauth-secret-key",
+        google_client_id="cid-test",
+        google_client_secret="csec-test",
+        google_redirect_uri="http://testserver/api/auth/google/callback",
+        allowed_emails=("allowed@example.com",),
+    )
+    application = create_app(
+        settings=oauth_cfg,
+        presets_store=presets_store,
+        colab_client=fake_colab_client,
+        runner=fake_runner,
+        health_checker=fake_health_checker,
+        repo=sqlite_repo,
+        start_monitor=False,
+    )
+
+    mode = "bad_token_json"
+
+    def _mock_handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == "https://oauth2.googleapis.com/token":
+            if mode == "bad_token_json":
+                return httpx.Response(200, content=b"not-valid-json")
+            return httpx.Response(200, json={"access_token": "tok-123"})
+        if str(request.url) == "https://openidconnect.googleapis.com/userinfo":
+            if mode == "bad_user_json":
+                return httpx.Response(200, content=b"{truncated")
+            return httpx.Response(200, json=["unexpected-list"])
+        return httpx.Response(404)
+
+    real_async_client = httpx.AsyncClient
+
+    def _patched_async_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(_mock_handler)
+        return real_async_client(*args, **kwargs)
+
+    monkeypatch.setattr("app.api.routes.httpx.AsyncClient", _patched_async_client)
+
+    with TestClient(application, base_url="https://testserver") as client:
+        for current_mode in ("bad_token_json", "bad_user_json", "non_dict_user_json"):
+            mode = current_mode
+            login_res = client.get(
+                "/api/auth/google/login",
+                headers={"X-Forwarded-Proto": "https"},
+                follow_redirects=False,
+            )
+            assert login_res.status_code == 302
+            assert "secure" in login_res.headers.get("set-cookie", "").lower()
+            state = parse_qs(urlparse(login_res.headers["location"]).query)["state"][0]
+
+            cb = client.get(
+                f"/api/auth/google/callback?code=c1&state={state}",
+                headers={"X-Forwarded-Proto": "https"},
+                follow_redirects=False,
+            )
+            assert cb.status_code == 502
+            set_cookie = cb.headers.get("set-cookie", "").lower()
+            assert "colab_oauth_state=" in set_cookie
+            assert "max-age=0" in set_cookie
+            assert "colab_oauth_state" not in client.cookies
+
+        # OAuth error query param also clears state cookie
+        login_res = client.get("/api/auth/google/login", follow_redirects=False)
+        state = parse_qs(urlparse(login_res.headers["location"]).query)["state"][0]
+        err_cb = client.get(
+            f"/api/auth/google/callback?error=access_denied&state={state}",
+            follow_redirects=False,
+        )
+        assert err_cb.status_code == 400
+        assert "colab_oauth_state" not in client.cookies
+
+
+def test_login_rate_limit_returns_429(
+    tmp_settings: Settings,
+    presets_store: PresetsStore,
+    fake_colab_client: FakeColabClient,
+    fake_runner: FakeCommandRunner,
+    fake_health_checker: FakeOllamaHealthChecker,
+    sqlite_repo: SQLiteRepository,
+) -> None:
+    secured = replace(
+        tmp_settings,
+        api_key="valid-key",
+        session_secret="test-hmac-secret",
+    )
+    application = create_app(
+        settings=secured,
+        presets_store=presets_store,
+        colab_client=fake_colab_client,
+        runner=fake_runner,
+        health_checker=fake_health_checker,
+        repo=sqlite_repo,
+        start_monitor=False,
+    )
+    with TestClient(application) as client:
+        for _ in range(10):
+            resp = client.post(
+                "/api/auth/login",
+                json={"api_key": "wrong"},
+                headers={"X-Forwarded-For": "203.0.113.10, 10.0.0.1"},
+            )
+            assert resp.status_code == 401
+
+        # 11th attempt from same IP is blocked with 429 even with valid key
+        blocked = client.post(
+            "/api/auth/login",
+            json={"api_key": "valid-key"},
+            headers={"X-Forwarded-For": "203.0.113.10, 10.0.0.1"},
+        )
+        assert blocked.status_code == 429
+        assert "retry-after" in blocked.headers
+
+        # Different IP is unaffected
+        allowed = client.post(
+            "/api/auth/login",
+            json={"api_key": "valid-key"},
+            headers={"X-Forwarded-For": "203.0.113.20"},
+        )
+        assert allowed.status_code == 200
 
 
 def test_colab_auth_status_refresh_and_logout(

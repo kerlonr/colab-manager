@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from app import __version__
 from app.api.routes import api_router, public_router
 from app.api.ws import ws_router
+from app.core.auth import LoginRateLimiter
 from app.core.config import PresetsStore, Settings
 from app.infra.colab_client import CliColabClient, ColabClient
 from app.infra.health import HttpOllamaHealthChecker, OllamaHealthChecker
@@ -58,7 +59,7 @@ def create_app(
         await service.shutdown()
 
     application = FastAPI(
-        title="Colab Local AI Manager",
+        title="Colab Manager",
         version=__version__,
         lifespan=lifespan,
     )
@@ -66,6 +67,7 @@ def create_app(
     application.state.presets_store = eff_store
     application.state.repo = eff_repo
     application.state.service = service
+    application.state.login_rate_limiter = LoginRateLimiter()
 
     application.include_router(public_router)
     application.include_router(api_router)

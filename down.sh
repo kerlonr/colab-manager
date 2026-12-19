@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Script CLI avulso (independente dos presets em presets.yaml).
+# Por padrão encerra a sessão 'ia' (sobrescreva com COLAB_SESSION ou -s/--session).
 SESSION_NAME="${COLAB_SESSION:-ia}"
 
 while [ $# -gt 0 ]; do

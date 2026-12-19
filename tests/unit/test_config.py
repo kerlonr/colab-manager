@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -203,3 +204,36 @@ def test_repo_presets_yaml_loads_valid_presets() -> None:
     assert presets["ollama-t4-interactive"].max_runtime_min == 240
     assert presets["cpu-shell"].max_runtime_min == 120
     assert presets["cpu-shell"].gpu == "none"
+
+
+def test_settings_default_proxy_host_and_env_example_open_mode(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    for key in list(os.environ):
+        if key.startswith("COLAB_"):
+            monkeypatch.delenv(key, raising=False)
+
+    default_settings = Settings(
+        root_dir=tmp_path,
+        presets_path=tmp_path / "presets.yaml",
+        data_dir=tmp_path / "data",
+        db_path=tmp_path / "data" / "manager.db",
+        static_dir=tmp_path / "static",
+    )
+    assert default_settings.proxy_bind_host == "127.0.0.1"
+
+    env_example = Path(__file__).resolve().parents[2] / ".env.example"
+    for raw_line in env_example.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        monkeypatch.setenv(key.strip(), value.strip())
+
+    cfg = Settings.from_env()
+    assert cfg.proxy_bind_host == "127.0.0.1"
+    assert cfg.api_key == ""
+    assert cfg.api_keys == {}
+    assert cfg.session_secret == ""
+    assert cfg.auth_enabled is False

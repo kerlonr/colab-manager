@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Colab Manager · v0.1.0</title>
+  <title>Colab Manager · v__APP_VERSION__</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css" />
   <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=0.1.0" />
-  <script src="/static/app.js?v=0.1.0" defer></script>
+  <link rel="stylesheet" href="/static/styles.css?v=__APP_VERSION__" />
+  <script type="module" src="/static/js/main.js?v=__APP_VERSION__"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
   <!-- Top Navbar -->
@@ -19,7 +19,7 @@
         <div class="flex items-center gap-2.5 shrink-0">
           <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center font-bold text-xs text-white shadow">CM</div>
           <span class="font-semibold tracking-tight text-white">Colab Manager</span>
-          <span class="hidden sm:inline-block px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-[10px] font-mono text-slate-400">v0.1.0</span>
+          <span class="hidden sm:inline-block px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-[10px] font-mono text-slate-400">v__APP_VERSION__</span>
           <span id="sse-pill" data-state="connecting" title="Conexão SSE em tempo real"
             class="sse-pill inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border">
             <span class="sse-pill-dot w-1.5 h-1.5 rounded-full"></span>
@@ -193,15 +193,67 @@
 
     <!-- TAB: HISTORY -->
     <section id="tab-history" class="hidden space-y-4">
-      <div class="flex items-center justify-between">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 class="text-lg font-semibold text-white">Histórico de Sessões</h2>
           <p class="text-xs text-slate-400">Registro salvo em SQLite com duração e consumo estimado de Compute Units.</p>
         </div>
-        <button type="button" data-action="load-history" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 border border-slate-700">
-          Recarregar
-        </button>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" data-action="export-history-csv"
+            class="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-xs font-medium text-emerald-300 border border-emerald-600/40 transition">
+            Exportar CSV
+          </button>
+          <button type="button" data-action="load-history"
+            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 border border-slate-700">
+            Recarregar
+          </button>
+        </div>
       </div>
+
+      <!-- Compact History Filters -->
+      <div class="flex flex-wrap items-end gap-2.5 bg-slate-900/80 border border-slate-800 rounded-xl p-3 text-xs">
+        <div>
+          <label for="history-filter-preset" class="block text-[11px] text-slate-400 mb-1">Preset</label>
+          <input id="history-filter-preset" type="text" list="history-preset-list" data-history-filter="preset_id"
+            placeholder="Todos"
+            class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 font-mono w-40 focus:outline-none focus:border-sky-500" />
+          <datalist id="history-preset-list"></datalist>
+        </div>
+        <div>
+          <label for="history-filter-gpu" class="block text-[11px] text-slate-400 mb-1">GPU</label>
+          <select id="history-filter-gpu" data-history-filter="gpu"
+            class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-sky-500">
+            <option value="">Todas</option>
+            <option value="L4">L4</option>
+            <option value="T4">T4</option>
+            <option value="G4">G4</option>
+            <option value="A100">A100</option>
+            <option value="H100">H100</option>
+            <option value="none">none</option>
+          </select>
+        </div>
+        <div>
+          <label for="history-filter-reason" class="block text-[11px] text-slate-400 mb-1">Motivo</label>
+          <select id="history-filter-reason" data-history-filter="stop_reason"
+            class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-sky-500">
+            <option value="">Todos</option>
+            <option value="manual">manual</option>
+            <option value="idle_timeout">idle_timeout</option>
+            <option value="max_runtime">max_runtime</option>
+            <option value="external">external</option>
+          </select>
+        </div>
+        <div>
+          <label for="history-filter-limit" class="block text-[11px] text-slate-400 mb-1">Limite</label>
+          <select id="history-filter-limit" data-history-filter="limit"
+            class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 tabular-nums focus:outline-none focus:border-sky-500">
+            <option value="30" selected>30</option>
+            <option value="100">100</option>
+            <option value="500">500</option>
+          </select>
+        </div>
+      </div>
+
       <div class="overflow-x-auto bg-slate-900 border border-slate-800 rounded-xl">
         <table class="w-full text-left text-xs">
           <thead class="bg-slate-800/60 text-slate-400 uppercase text-[11px]">
@@ -214,6 +266,7 @@
               <th class="px-4 py-2.5">Taxa/hr</th>
               <th class="px-4 py-2.5">Est. Units</th>
               <th class="px-4 py-2.5">Motivo</th>
+              <th class="px-4 py-2.5">Ator</th>
             </tr>
           </thead>
           <tbody id="history-body" class="divide-y divide-slate-800 text-slate-300"></tbody>
@@ -245,8 +298,8 @@
         <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
           <div class="flex items-center justify-between px-4 py-2.5 bg-slate-950/70 border-b border-slate-800">
             <div>
-              <span class="text-xs font-semibold text-white">Python (OpenAI SDK + finally: stop)</span>
-              <span class="ml-2 text-[11px] text-slate-400">Sobe o preset com <code class="text-emerald-300">?wait=true</code>, roda inferência com <code class="text-sky-300">with OpenAI(...) as client:</code> e garante encerramento no <code class="text-amber-300">finally</code>.</span>
+              <span id="snippet-python-title" class="text-xs font-semibold text-white">Python (OpenAI SDK + finally: stop)</span>
+              <span id="snippet-python-desc" class="ml-2 text-[11px] text-slate-400">Sobe o preset com <code class="text-emerald-300">?wait=true</code>, roda inferência com <code class="text-sky-300">with OpenAI(...) as client:</code> e garante encerramento no <code class="text-amber-300">finally</code>.</span>
             </div>
             <button type="button" data-action="copy-target" data-target="snippet-python"
               class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-sky-300 border border-slate-700 transition">
@@ -260,8 +313,8 @@
         <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
           <div class="flex items-center justify-between px-4 py-2.5 bg-slate-950/70 border-b border-slate-800">
             <div>
-              <span class="text-xs font-semibold text-white">Clientes OpenAI-compatible / Agentes (Variáveis de Ambiente)</span>
-              <span class="ml-2 text-[11px] text-slate-400">Aponta clientes e agentes locais para o túnel OpenAI-compatible/Ollama.</span>
+              <span id="snippet-env-title" class="text-xs font-semibold text-white">Clientes OpenAI-compatible / Agentes (Variáveis de Ambiente)</span>
+              <span id="snippet-env-desc" class="ml-2 text-[11px] text-slate-400">Aponta clientes e agentes locais para o túnel OpenAI-compatible/Ollama.</span>
             </div>
             <button type="button" data-action="copy-target" data-target="snippet-env"
               class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-sky-300 border border-slate-700 transition">
@@ -275,8 +328,8 @@
         <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
           <div class="flex items-center justify-between px-4 py-2.5 bg-slate-950/70 border-b border-slate-800">
             <div>
-              <span class="text-xs font-semibold text-white">curl (Start síncrono, Inferência e Stop)</span>
-              <span class="ml-2 text-[11px] text-slate-400">Comandos diretos para shell scripts e healthchecks.</span>
+              <span id="snippet-curl-title" class="text-xs font-semibold text-white">curl (Start síncrono, Inferência e Stop)</span>
+              <span id="snippet-curl-desc" class="ml-2 text-[11px] text-slate-400">Comandos diretos para shell scripts e healthchecks.</span>
             </div>
             <button type="button" data-action="copy-target" data-target="snippet-curl"
               class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-sky-300 border border-slate-700 transition">
@@ -410,7 +463,12 @@
               <tr>
                 <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
                 <td class="px-4 py-2 font-mono text-slate-100">/api/history?limit=30</td>
-                <td class="px-4 py-2">Histórico de sessões e unidades estimadas no SQLite.</td>
+                <td class="px-4 py-2">Histórico de sessões filtrável (<code>preset_id</code>, <code>gpu</code>, <code>stop_reason</code>, <code>limit</code>) no SQLite.</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
+                <td class="px-4 py-2 font-mono text-slate-100">/api/history.csv?limit=30</td>
+                <td class="px-4 py-2">Exporta histórico de sessões filtrado em formato CSV.</td>
               </tr>
               <tr>
                 <td class="px-4 py-2 font-mono text-indigo-300">WS</td>
@@ -432,7 +490,7 @@
         <button type="button" data-action="close-auth-modal" class="text-slate-400 hover:text-white text-sm">✕</button>
       </div>
       <p class="text-xs text-slate-400">
-        Informe a <code class="text-sky-300">COLAB_MANAGER_API_KEY</code> configurada no servidor para iniciar uma sessão autenticada via cookie <code class="text-slate-300">HttpOnly</code>.
+        Informe a <code class="text-sky-300">COLAB_MANAGER_API_KEY</code> ou uma das chaves nomeadas configuradas em <code class="text-sky-300">COLAB_MANAGER_API_KEYS</code> no servidor para iniciar uma sessão autenticada via cookie <code class="text-slate-300">HttpOnly</code>.
       </p>
       <div id="auth-error" class="hidden text-xs text-rose-200 bg-rose-950/70 border border-rose-700/70 rounded-lg px-3 py-2"></div>
       <form id="auth-form" class="space-y-3 text-xs">
@@ -601,10 +659,10 @@
       <!-- Quick Commands Bar -->
       <div class="flex items-center gap-1.5 px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 overflow-x-auto text-[11px] shrink-0">
         <span class="text-slate-500 mr-1 shrink-0">Atalhos:</span>
-        <button type="button" data-action="quick-cmd" data-cmd="nvidia-smi" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">nvidia-smi</button>
-        <button type="button" data-action="quick-cmd" data-cmd="ollama ps" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">ollama ps</button>
-        <button type="button" data-action="quick-cmd" data-cmd="ollama list" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">ollama list</button>
-        <button type="button" data-action="quick-cmd" data-cmd="tail -n 40 /tmp/ollama.log" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">tail -n 40 /tmp/ollama.log</button>
+        <button type="button" data-action="quick-cmd" data-cmd="nvidia-smi" data-shortcut-scope="gpu" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">nvidia-smi</button>
+        <button type="button" data-action="quick-cmd" data-cmd="ollama ps" data-shortcut-scope="ollama" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">ollama ps</button>
+        <button type="button" data-action="quick-cmd" data-cmd="ollama list" data-shortcut-scope="ollama" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">ollama list</button>
+        <button type="button" data-action="quick-cmd" data-cmd="tail -n 40 /tmp/ollama.log" data-shortcut-scope="ollama" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">tail -n 40 /tmp/ollama.log</button>
         <button type="button" data-action="quick-cmd" data-cmd="df -h /content" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">df -h /content</button>
         <button type="button" data-action="quick-cmd" data-cmd="clear" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">clear</button>
         <span class="ml-auto text-[10px] text-slate-500 hidden md:inline shrink-0">Ctrl+Shift+C / Ctrl+Shift+V</span>

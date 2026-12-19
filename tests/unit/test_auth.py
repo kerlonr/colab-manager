@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 
 import pytest
@@ -7,6 +8,7 @@ from fastapi import Depends, Request
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+import app
 from app.api.schemas import (
     AuthLoginPayload,
     AuthStatusResponse,
@@ -15,10 +17,12 @@ from app.api.schemas import (
 )
 from app.core.auth import (
     SESSION_COOKIE_NAME,
+    LoginRateLimiter,
     create_oauth_state,
     create_session_token,
     derive_session_secret,
     extract_api_key,
+    is_https_request,
     require_http_auth,
     resolve_api_key_client,
     verify_api_key,
@@ -84,12 +88,14 @@ def test_session_secret_and_token_lifecycle(
         api_key="k1",
         api_keys={"b": "vb", "a": "va"},
         google_client_secret="gsec",
+        allowed_emails=("alice@example.com",),
     )
     derived_b = replace(
         tmp_settings,
         api_key="k1",
         api_keys={"a": "va", "b": "vb"},
         google_client_secret="gsec",
+        allowed_emails=("alice@example.com",),
     )
     secret_a = derive_session_secret(derived_a)
     assert len(secret_a) == 32
@@ -192,8 +198,9 @@ def test_http_and_ws_auth_enforced(
         api_key="top-secret-key",
         api_keys={"worker": "worker-key", "maestri": "maestri-key"},
         session_secret="test-session-secret",
+        allowed_emails=("alice@example.com",),
     )
-    app = create_app(
+    application = create_app(
         settings=secured,
         colab_client=fake_colab_client,
         runner=fake_runner,
@@ -202,22 +209,24 @@ def test_http_and_ws_auth_enforced(
         start_monitor=False,
     )
 
-    @app.get("/api/_test_subject", dependencies=[Depends(require_http_auth)])
+    @application.get("/api/_test_subject", dependencies=[Depends(require_http_auth)])
     async def _test_subject(request: Request) -> dict[str, str | None]:
         return {
             "subject": getattr(request.state, "auth_subject", None),
             "method": getattr(request.state, "auth_method", None),
         }
 
-    with TestClient(app) as client:
+    with TestClient(application) as client:
         # Health endpoints remain public
         h1 = client.get("/healthz")
         assert h1.status_code == 200
-        assert h1.json()["version"] == "0.1.0"
+        assert h1.json()["version"] == app.__version__
         assert client.get("/api/health").status_code == 200
 
-        # Protected endpoints reject missing/wrong key
-        assert client.get("/api/overview").status_code == 401
+        # Protected endpoints reject missing/wrong key without WWW-Authenticate header
+        unauth = client.get("/api/overview")
+        assert unauth.status_code == 401
+        assert "www-authenticate" not in unauth.headers
         assert (
             client.get("/api/overview", headers={"Authorization": "Bearer wrong"}).status_code
             == 401
@@ -311,6 +320,7 @@ def test_google_oauth_only_enforces_http_and_cookie_auth(
         api_keys={},
         google_client_id="client-id",
         google_client_secret="client-secret",
+        allowed_emails=("owner@example.com",),
     )
     app = create_app(
         settings=oauth_cfg,
@@ -363,3 +373,119 @@ def test_auth_models_and_schemas() -> None:
     colab_resp = ColabAuthResponse(**auth_status.to_dict())
     assert colab_resp.status == "ok"
     assert colab_resp.auth_mode == "adc"
+
+
+def _make_request(
+    scheme: str = "http",
+    headers: list[tuple[bytes, bytes]] | None = None,
+) -> Request:
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "scheme": scheme,
+        "headers": headers or [],
+    }
+    return Request(scope)
+
+
+def test_is_https_request_and_secure_cookie_flag(
+    tmp_settings: Settings,
+    fake_colab_client: FakeColabClient,
+    fake_runner: FakeCommandRunner,
+    fake_health_checker: FakeOllamaHealthChecker,
+    sqlite_repo: SQLiteRepository,
+) -> None:
+    assert is_https_request(_make_request(scheme="http")) is False
+    assert is_https_request(_make_request(scheme="https")) is True
+    req_https_fwd = _make_request(scheme="http", headers=[(b"x-forwarded-proto", b"https")])
+    assert is_https_request(req_https_fwd) is True
+    req_mixed_fwd = _make_request(scheme="http", headers=[(b"x-forwarded-proto", b"HTTPS, http")])
+    assert is_https_request(req_mixed_fwd) is True
+    req_http_fwd = _make_request(scheme="http", headers=[(b"x-forwarded-proto", b"http")])
+    assert is_https_request(req_http_fwd) is False
+
+    secured = replace(
+        tmp_settings,
+        api_key="top-secret-key",
+        session_secret="test-session-secret",
+    )
+    application = create_app(
+        settings=secured,
+        colab_client=fake_colab_client,
+        runner=fake_runner,
+        health_checker=fake_health_checker,
+        repo=sqlite_repo,
+        start_monitor=False,
+    )
+    with TestClient(application) as client:
+        plain = client.post("/api/auth/login", json={"api_key": "top-secret-key"})
+        assert plain.status_code == 200
+        assert "secure" not in plain.headers.get("set-cookie", "").lower()
+
+        proxied = client.post(
+            "/api/auth/login",
+            json={"api_key": "top-secret-key"},
+            headers={"X-Forwarded-Proto": "https"},
+        )
+        assert proxied.status_code == 200
+        assert "secure" in proxied.headers.get("set-cookie", "").lower()
+
+
+def test_google_session_revoked_when_removed_from_allowlist(tmp_settings: Settings) -> None:
+    cfg_allowed = replace(
+        tmp_settings,
+        session_secret="shared-secret",
+        allowed_emails=("alice@example.com", "bob@example.com"),
+    )
+    token = create_session_token(cfg_allowed, "Alice@Example.com", "google")
+    assert verify_session_token(cfg_allowed, token) is not None
+
+    cfg_removed = replace(cfg_allowed, allowed_emails=("bob@example.com",))
+    assert verify_session_token(cfg_removed, token) is None
+
+    cfg_empty = replace(cfg_allowed, allowed_emails=())
+    assert verify_session_token(cfg_empty, token) is None
+
+    # API key sessions are unaffected by allowed_emails changes
+    api_token = create_session_token(cfg_allowed, "worker", "api_key")
+    assert verify_session_token(cfg_empty, api_token) is not None
+
+
+def test_derive_session_secret_warns_when_env_missing(
+    tmp_settings: Settings,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    no_secret = replace(tmp_settings, session_secret="", api_key="fallback-key")
+    with caplog.at_level(logging.WARNING, logger="app.core.auth"):
+        derive_session_secret(no_secret)
+    assert any("COLAB_SESSION_SECRET" in rec.message for rec in caplog.records)
+
+    caplog.clear()
+    with_secret = replace(tmp_settings, session_secret="explicit-secret")
+    with caplog.at_level(logging.WARNING, logger="app.core.auth"):
+        derive_session_secret(with_secret)
+    assert not caplog.records
+
+
+def test_login_rate_limiter_window_and_reset() -> None:
+    limiter = LoginRateLimiter(max_attempts=3, window_sec=60.0)
+    assert limiter.check_and_record("1.2.3.4", now=100.0) is True
+    assert limiter.check_and_record("1.2.3.4", now=110.0) is True
+    assert limiter.check_and_record("1.2.3.4", now=120.0) is True
+    assert limiter.is_limited("1.2.3.4", now=125.0) is True
+    assert limiter.check_and_record("1.2.3.4", now=125.0) is False
+
+    # Other client IP is unaffected
+    assert limiter.check_and_record("5.6.7.8", now=125.0) is True
+
+    # Reset clears recorded failures
+    limiter.reset("1.2.3.4")
+    assert limiter.is_limited("1.2.3.4", now=125.0) is False
+
+    # Entries expire after window_sec
+    assert limiter.check_and_record("9.9.9.9", now=200.0) is True
+    assert limiter.check_and_record("9.9.9.9", now=201.0) is True
+    assert limiter.check_and_record("9.9.9.9", now=202.0) is True
+    assert limiter.is_limited("9.9.9.9", now=261.0) is False
+    assert limiter.check_and_record("9.9.9.9", now=261.0) is True
