@@ -7,6 +7,7 @@ import {
   showToast,
   buildUrl,
   extractErrorDetail,
+  confirmDialog,
 } from './state.js';
 
 /** Build an auth-related URL with optional query parameters. */
@@ -272,12 +273,9 @@ export function syncColabAuthBanner(colabAuth, usageError) {
   }
 
   const isSevere = status === 'missing' || status === 'error' || status === 'expired';
-  banner.className = isSevere
-    ? 'rounded-xl border p-4 flex flex-wrap items-start justify-between gap-4 bg-rose-950/45 border-rose-700/70'
-    : 'rounded-xl border p-4 flex flex-wrap items-start justify-between gap-4 bg-amber-950/40 border-amber-700/70';
+  banner.dataset.severity = isSevere ? 'bad' : 'warn';
 
   if (titleEl) {
-    titleEl.className = isSevere ? 'text-sm font-semibold text-rose-200' : 'text-sm font-semibold text-amber-200';
     titleEl.textContent = desc.title;
   }
 
@@ -287,9 +285,6 @@ export function syncColabAuthBanner(colabAuth, usageError) {
     if (hasUsageError && String(usageError) !== String(colabAuth?.detail || '')) {
       parts.push(`Uso Colab: ${usageError}`);
     }
-    detailEl.className = isSevere
-      ? 'text-xs font-mono text-rose-100/90 break-words'
-      : 'text-xs font-mono text-amber-100/90 break-words';
     detailEl.textContent = parts.join(' | ') || 'Credenciais do google-colab-cli não validadas.';
   }
 
@@ -303,7 +298,6 @@ export function syncColabAuthBanner(colabAuth, usageError) {
     } else {
       hintText = 'Modo OAuth2 ativo: execute "colab usage" no servidor para reautenticar o google-colab-cli e clique em Reverificar.';
     }
-    hintEl.className = isSevere ? 'text-[11px] text-rose-200/80' : 'text-[11px] text-amber-200/80';
     hintEl.textContent = hintText;
   }
 
@@ -342,9 +336,13 @@ export async function refreshColabAuth() {
 
 /** Clear local google-colab-cli credentials after confirmation. */
 export async function logoutColabAuth() {
-  if (!window.confirm('Limpar as credenciais locais do google-colab-cli? Será necessário reautenticar no servidor para iniciar novas sessões.')) {
-    return;
-  }
+  const ok = await confirmDialog({
+    title: 'Limpar credenciais do Colab?',
+    message: 'Será preciso entrar de novo no servidor (colab usage) para iniciar novas sessões.',
+    confirmLabel: 'Limpar',
+    danger: true,
+  });
+  if (!ok) return;
   const btn = document.getElementById('btn-colab-logout');
   if (btn) {
     btn.disabled = true;

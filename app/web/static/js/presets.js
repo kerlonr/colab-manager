@@ -1,6 +1,6 @@
 // Presets tab + Dashboard quick-start preset cards, visual CRUD modal, and YAML editor.
 
-import { state, SLUG_RE, el, showToast } from './state.js';
+import { state, SLUG_RE, el, showToast, confirmDialog } from './state.js';
 import { api } from './api.js';
 import { populateIntegrationsPresetSelect } from './integrations.js';
 
@@ -29,123 +29,124 @@ export function setYamlError(msg = '') {
   }
 }
 
-function buildQuickPresetCard(id, p) {
-  const card = el(
-    'div',
-    'bg-slate-900/80 border border-slate-800 hover:border-slate-700 rounded-xl p-4 flex flex-col justify-between gap-3 transition'
-  );
-  const body = el('div', 'space-y-1');
+function gpuLabel(p) {
+  return p.gpu && p.gpu !== 'none' ? p.gpu : 'CPU';
+}
 
-  const header = el('div', 'flex items-center justify-between gap-2');
-  header.append(
-    el('h3', 'font-semibold text-sm text-white', p.name),
-    el('span', 'px-2 py-0.5 text-[11px] rounded bg-sky-500/15 text-sky-300 border border-sky-500/30', p.gpu)
-  );
+function costText(p) {
+  const est = state.rateEstimates[p.gpu];
+  if (est) return { label: 'Consumo estimado', value: `≈ ${est.toFixed(2)} units/h` };
+  if (!p.gpu || p.gpu === 'none') return { label: 'Consumo', value: 'CPU, baixo' };
+  return { label: 'Consumo', value: 'Medido no 1º uso' };
+}
 
-  const desc = el('p', 'text-xs text-slate-400', p.description || '');
-  const chips = el('div', 'flex flex-wrap gap-1.5 pt-1 text-[11px] text-slate-400');
-  chips.appendChild(el('span', 'px-2 py-0.5 rounded bg-slate-800 font-mono', p.session));
+function facts(p) {
+  const row = el('div', 'cm-facts');
   if (p.ollama_model) {
-    chips.appendChild(el('span', 'px-2 py-0.5 rounded bg-slate-800 font-mono text-slate-300', p.ollama_model));
+    const m = el('span');
+    m.append('Modelo ', el('b', 'cm-mono', p.ollama_model));
+    row.appendChild(m);
   }
-  if (p.local_port) {
-    chips.appendChild(el('span', 'px-2 py-0.5 rounded bg-slate-800 tabular-nums', `:${p.local_port}→:${p.remote_port ?? p.local_port}`));
-  }
-  const idleLabel = p.idle_timeout_min > 0 ? `idle ${p.idle_timeout_min}m` : 'idle off';
-  chips.appendChild(el('span', 'px-2 py-0.5 rounded bg-slate-800 tabular-nums', idleLabel));
-  if (p.keep_alive) {
-    chips.appendChild(
-      el(
-        'span',
-        'px-2 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-800/60 tabular-nums',
-        `keep-alive (${p.keep_alive_interval_min ?? 10}m)`
-      )
-    );
-  }
+  const idle = el('span');
+  idle.append('Auto-stop ', el('b', '', p.idle_timeout_min > 0 ? `${p.idle_timeout_min} min` : 'desligado'));
+  row.appendChild(idle);
   if (p.max_runtime_min > 0) {
-    chips.appendChild(el('span', 'px-2 py-0.5 rounded bg-slate-800 tabular-nums', `max ${p.max_runtime_min}m`));
+    const mx = el('span');
+    mx.append('Limite ', el('b', '', `${p.max_runtime_min} min`));
+    row.appendChild(mx);
   }
+  return row;
+}
 
-  body.append(header, desc, chips);
-
-  const footer = el('div', 'flex justify-end');
-  const startBtn = el(
+function startButton(id, action, extraClass = '') {
+  const pending = state.pendingStarts.has(id);
+  const btn = el(
     'button',
-    'px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-xs font-semibold text-white transition',
-    state.pendingStarts.has(id) ? 'Iniciando...' : 'Iniciar'
+    `cm-btn cm-btn-primary ${extraClass}`.trim(),
+    pending ? 'Iniciando...' : 'Iniciar'
   );
-  startBtn.type = 'button';
-  startBtn.dataset.action = 'start-preset';
-  startBtn.dataset.id = id;
-  startBtn.disabled = state.pendingStarts.has(id);
-  footer.appendChild(startBtn);
+  btn.type = 'button';
+  btn.dataset.action = action;
+  btn.dataset.id = id;
+  btn.disabled = pending;
+  return btn;
+}
 
-  card.append(body, footer);
+function buildQuickPresetCard(id, p, index) {
+  const card = el('div', 'cm-preset');
+  card.dataset.presetId = id;
+  card.style.animationDelay = `${Math.min(index, 8) * 45}ms`;
+
+  const head = el('div', 'cm-preset-head');
+  const titleWrap = el('div');
+  titleWrap.append(el('h3', 'cm-preset-name', p.name));
+  if (p.description) titleWrap.appendChild(el('p', 'cm-preset-desc', p.description));
+  head.append(titleWrap, el('span', 'cm-gpu', gpuLabel(p)));
+
+  const foot = el('div', 'cm-preset-foot');
+  const cost = costText(p);
+  const costEl = el('div', 'cm-cost');
+  costEl.append(el('span', '', cost.label), el('strong', '', cost.value));
+  foot.append(costEl, startButton(id, 'start-preset'));
+
+  card.append(head, facts(p), foot);
   return card;
 }
 
-function buildManagePresetCard(id, p) {
-  const card = el('div', 'bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between gap-3');
-  const body = el('div', 'space-y-1.5');
+function buildManagePresetCard(id, p, index) {
+  const row = el('div', 'cm-prow');
+  row.dataset.presetId = id;
+  row.style.animationDelay = `${Math.min(index, 8) * 35}ms`;
 
-  const header = el('div', 'flex items-center justify-between gap-2');
-  const titleWrap = el('div');
-  titleWrap.append(
-    el('h3', 'font-semibold text-sm text-white', p.name),
-    el('span', 'text-[11px] font-mono text-slate-500', id)
-  );
-  header.append(
-    titleWrap,
-    el('span', 'px-2 py-0.5 text-[11px] rounded bg-sky-500/15 text-sky-300 border border-sky-500/30', p.gpu)
-  );
+  const main = el('div', 'cm-prow-main');
+  const titleLine = el('div', 'cm-row');
+  titleLine.append(el('strong', '', p.name), el('span', 'cm-gpu', gpuLabel(p)));
+  const sub = [p.ollama_model, p.description].filter(Boolean).join(' · ');
+  main.append(titleLine, el('span', '', sub || id));
 
-  const desc = el('p', 'text-xs text-slate-400', p.description || '');
-  const chips = el('div', 'flex flex-wrap gap-1.5 text-[11px] text-slate-400 tabular-nums');
-  chips.append(
-    el('span', 'px-2 py-0.5 rounded bg-slate-800 font-mono', `sessão: ${p.session}`),
-    el('span', 'px-2 py-0.5 rounded bg-slate-800', `portas: ${p.local_port ?? 0}→${p.remote_port ?? 0}`),
-    el('span', 'px-2 py-0.5 rounded bg-slate-800', `ready: ${p.ready_timeout_sec ?? 420}s`)
-  );
-  if (p.max_runtime_min > 0) {
-    chips.appendChild(el('span', 'px-2 py-0.5 rounded bg-slate-800', `max ${p.max_runtime_min}m`));
-  }
-
-  body.append(header, desc, chips);
-
-  const footer = el('div', 'flex items-center justify-between pt-2 border-t border-slate-800/80');
-  const leftBtns = el('div', 'flex gap-2');
-
-  const editBtn = el('button', 'px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-300', 'Editar');
+  const actions = el('div', 'cm-prow-actions');
+  const editBtn = el('button', 'cm-btn cm-btn-ghost cm-btn-sm', 'Editar');
   editBtn.type = 'button';
   editBtn.dataset.action = 'edit-preset';
   editBtn.dataset.id = id;
-
-  const delBtn = el('button', 'px-2.5 py-1 rounded bg-slate-800 hover:bg-rose-900/60 text-xs text-rose-300', 'Excluir');
+  const delBtn = el('button', 'cm-btn cm-btn-ghost cm-btn-sm cm-danger-text', 'Excluir');
   delBtn.type = 'button';
   delBtn.dataset.action = 'delete-preset';
   delBtn.dataset.id = id;
+  actions.append(editBtn, delBtn, startButton(id, 'start-preset-and-dash', 'cm-btn-sm'));
 
-  leftBtns.append(editBtn, delBtn);
+  row.append(main, actions);
+  return row;
+}
 
-  const startBtn = el(
-    'button',
-    'px-3 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-xs font-semibold text-white',
-    state.pendingStarts.has(id) ? 'Iniciando...' : 'Iniciar'
+/** Disable "Iniciar" on presets whose session is already starting/running. */
+export function markRunningPresets(managed = []) {
+  const active = new Set(
+    managed.filter((s) => s.status === 'running' || s.status === 'starting').map((s) => s.preset_id)
   );
-  startBtn.type = 'button';
-  startBtn.dataset.action = 'start-preset-and-dash';
-  startBtn.dataset.id = id;
-  startBtn.disabled = state.pendingStarts.has(id);
-
-  footer.append(leftBtns, startBtn);
-  card.append(body, footer);
-  return card;
+  for (const btn of document.querySelectorAll('[data-action="start-preset"], [data-action="start-preset-and-dash"]')) {
+    const id = btn.dataset.id;
+    if (active.has(id)) {
+      if (!btn.dataset.running) {
+        btn.dataset.running = '1';
+        btn.disabled = true;
+        btn.textContent = 'Em execução';
+        btn.classList.replace('cm-btn-primary', 'cm-btn-secondary');
+      }
+    } else if (btn.dataset.running) {
+      delete btn.dataset.running;
+      btn.disabled = state.pendingStarts.has(id);
+      btn.textContent = state.pendingStarts.has(id) ? 'Iniciando...' : 'Iniciar';
+      btn.classList.replace('cm-btn-secondary', 'cm-btn-primary');
+    }
+  }
 }
 
 /** Load presets and raw YAML from backend, re-rendering Dashboard, Presets, and Integrations. */
 export async function loadPresets() {
   const data = await api('/api/presets');
   state.presetsCache = data.presets || {};
+  state.rateEstimates = data.rate_estimates || {};
   state.savedYamlSnapshot = data.raw_yaml || '';
 
   const ta = document.getElementById('yaml-textarea');
@@ -159,22 +160,44 @@ export async function loadPresets() {
   const quickGrid = document.getElementById('quick-presets-grid');
   if (quickGrid) {
     if (entries.length === 0) {
-      quickGrid.replaceChildren(el('div', 'text-xs text-slate-500', 'Nenhum preset configurado.'));
+      quickGrid.replaceChildren(
+        el('div', 'cm-empty', 'Nenhum ambiente configurado. Crie o primeiro na aba Ambientes.')
+      );
     } else {
-      quickGrid.replaceChildren(...entries.map(([id, p]) => buildQuickPresetCard(id, p)));
+      quickGrid.replaceChildren(...entries.map(([id, p], i) => buildQuickPresetCard(id, p, i)));
     }
   }
 
   const manageGrid = document.getElementById('presets-manage-grid');
   if (manageGrid) {
     if (entries.length === 0) {
-      manageGrid.replaceChildren(el('div', 'text-xs text-slate-500', 'Nenhum preset configurado.'));
+      manageGrid.replaceChildren(el('div', 'cm-empty', 'Nenhum ambiente configurado ainda.'));
     } else {
-      manageGrid.replaceChildren(...entries.map(([id, p]) => buildManagePresetCard(id, p)));
+      manageGrid.replaceChildren(...entries.map(([id, p], i) => buildManagePresetCard(id, p, i)));
     }
   }
 
+  markRunningPresets(state.latestOverview?.managed_sessions || []);
   populateIntegrationsPresetSelect();
+}
+
+/** Turn a display name into a valid preset slug. */
+export function slugify(name) {
+  return String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+}
+
+/** Keep the slug in sync with the name while the user hasn't edited it manually. */
+export function autoSlugFromName(nameValue) {
+  const idInput = document.getElementById('pf-id');
+  if (!idInput || idInput.disabled || idInput.dataset.touched === '1') return;
+  idInput.value = slugify(nameValue);
+  validatePresetSlug(idInput.value);
 }
 
 /** Validate a preset slug identifier and show/hide inline field feedback. */
@@ -183,9 +206,9 @@ export function validatePresetSlug(rawId) {
   const errEl = document.getElementById('pf-id-error');
   let msg = '';
   if (!id) {
-    msg = 'Informe um ID para o preset.';
+    msg = 'Informe um identificador.';
   } else if (!SLUG_RE.test(id)) {
-    msg = 'Use apenas letras (a-z, A-Z), números (0-9), "-" ou "_" (1 a 64 caracteres, começando por letra ou número).';
+    msg = 'Use letras, números, "-" ou "_" (até 64 caracteres, começando por letra ou número).';
   }
   if (errEl) {
     errEl.textContent = msg;
@@ -205,12 +228,15 @@ export function setPresetFormError(msg = '') {
 /** Open the preset visual modal in create (editId=null) or edit mode. */
 export function openPresetModal(editId = null) {
   const p = editId ? state.presetsCache[editId] : null;
-  document.getElementById('preset-modal-title').textContent = editId ? `Editar Preset: ${editId}` : 'Novo Preset';
+  document.getElementById('preset-modal-title').textContent = editId ? 'Editar ambiente' : 'Novo ambiente';
 
   const idInput = document.getElementById('pf-id');
   idInput.value = editId || '';
   idInput.disabled = Boolean(editId);
+  idInput.dataset.touched = editId ? '1' : '';
   document.getElementById('pf-id-error').classList.add('hidden');
+  const adv = document.querySelector('#preset-form .cm-adv');
+  if (adv) adv.open = false;
   setPresetFormError('');
 
   document.getElementById('pf-name').value = p?.name || '';
@@ -230,6 +256,7 @@ export function openPresetModal(editId = null) {
   document.getElementById('pf-script').value = p?.bootstrap_script || '';
 
   document.getElementById('preset-modal').classList.remove('hidden');
+  document.getElementById('pf-name').focus();
 }
 
 /** Close the preset visual modal. */
@@ -268,7 +295,7 @@ export async function submitPresetForm(ev) {
 
   try {
     await api(`/api/presets/${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify(body) });
-    showToast(`Preset '${id}' salvo!`);
+    showToast('Ambiente salvo.');
     closePresetModal();
     await loadPresets();
   } catch (e) {
@@ -279,10 +306,16 @@ export async function submitPresetForm(ev) {
 
 /** Delete a preset after confirmation. */
 export async function deletePreset(id) {
-  if (!window.confirm(`Excluir preset '${id}'?`)) return;
+  const ok = await confirmDialog({
+    title: 'Excluir ambiente?',
+    message: `"${state.presetsCache[id]?.name || id}" será removido do presets.yaml.`,
+    confirmLabel: 'Excluir',
+    danger: true,
+  });
+  if (!ok) return;
   try {
     await api(`/api/presets/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    showToast(`Preset '${id}' excluído.`);
+    showToast('Ambiente excluído.');
     await loadPresets();
   } catch (e) {
     showToast(e.message, true);
@@ -314,8 +347,14 @@ export function revertYaml() {
 
 /** Reload presets.yaml from the server, prompting if dirty. */
 export async function reloadYaml() {
-  if (state.yamlDirty && !window.confirm('Existem alterações não salvas no YAML. Descartar e recarregar do servidor?')) {
-    return;
+  if (state.yamlDirty) {
+    const ok = await confirmDialog({
+      title: 'Descartar alterações?',
+      message: 'Há alterações não salvas no YAML. Recarregar do servidor vai descartá-las.',
+      confirmLabel: 'Descartar e recarregar',
+      danger: true,
+    });
+    if (!ok) return;
   }
   state.yamlDirty = false;
   setYamlError('');
@@ -326,7 +365,7 @@ export async function reloadYaml() {
       ta.value = state.savedYamlSnapshot;
       updateYamlDirtyState();
     }
-    showToast('presets.yaml recarregado.');
+    showToast('YAML recarregado.');
   } catch (e) {
     showToast(e.message, true);
   }
@@ -343,7 +382,7 @@ export async function saveYaml() {
     state.savedYamlSnapshot = content;
     state.yamlDirty = false;
     updateYamlDirtyState();
-    showToast('presets.yaml salvo!');
+    showToast('YAML salvo.');
     await loadPresets();
   } catch (e) {
     setYamlError(e.message);

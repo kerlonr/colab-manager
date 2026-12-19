@@ -20,30 +20,19 @@ function ensureReconnectBanner() {
   const container = document.getElementById('terminal-container');
   if (!box || !container) return null;
 
-  banner = el(
-    'div',
-    'hidden flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-amber-950/60 border-b border-amber-700/60 text-xs text-amber-200 shrink-0'
-  );
+  banner = el('div', 'cm-term-banner hidden');
   banner.id = 'terminal-reconnect-banner';
 
   const msg = el('span', '', 'Conexão do terminal encerrada.');
   msg.dataset.role = 'banner-msg';
 
-  const btns = el('div', 'flex items-center gap-2');
-  const reconnBtn = el(
-    'button',
-    'px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-slate-100 border border-slate-600',
-    'Reconectar'
-  );
+  const btns = el('div', 'cm-row');
+  const reconnBtn = el('button', 'cm-btn cm-btn-secondary cm-btn-sm', 'Reconectar');
   reconnBtn.type = 'button';
   reconnBtn.dataset.action = 'reconnect-terminal';
   reconnBtn.dataset.force = 'false';
 
-  const forceBtn = el(
-    'button',
-    'px-2.5 py-1 rounded bg-amber-700/80 hover:bg-amber-600 text-[11px] font-semibold text-white',
-    'Reconectar (--force)'
-  );
+  const forceBtn = el('button', 'cm-btn cm-btn-ghost cm-btn-sm', 'Forçar');
   forceBtn.type = 'button';
   forceBtn.dataset.action = 'reconnect-terminal';
   forceBtn.dataset.force = 'true';
@@ -109,7 +98,7 @@ export function openTerminal(sessionName, force = false) {
   setReconnectBanner(false);
   titleEl.textContent = `SSH · ${sessionName}`;
   statusEl.textContent = force ? 'reconectando (--force)...' : 'conectando...';
-  dotEl.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse';
+  dotEl.dataset.state = 'connecting';
   container.replaceChildren();
   modal.classList.remove('hidden');
 
@@ -117,7 +106,7 @@ export function openTerminal(sessionName, force = false) {
     cursorBlink: true,
     fontSize: 13,
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-    theme: { background: '#0b1120', foreground: '#e2e8f0' },
+    theme: { background: '#0b0b0e', foreground: '#e6e6ea' },
   });
   termFitAddon = new FitAddon.FitAddon();
   termInstance.loadAddon(termFitAddon);
@@ -163,7 +152,7 @@ export function openTerminal(sessionName, force = false) {
   termSocket.onopen = () => {
     setReconnectBanner(false);
     statusEl.textContent = 'conectado';
-    dotEl.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+    dotEl.dataset.state = 'open';
     fitTerminal();
     if (termInstance) termInstance.focus();
   };
@@ -175,7 +164,7 @@ export function openTerminal(sessionName, force = false) {
   termSocket.onclose = (ev) => {
     if (ev && ev.code === 1008) {
       statusEl.textContent = 'não autorizado (1008)';
-      dotEl.className = 'w-2.5 h-2.5 rounded-full bg-rose-500';
+      dotEl.dataset.state = 'error';
       if (termInstance) {
         termInstance.write('\r\n\x1b[31m[Não autorizado (1008). Faça login para abrir o terminal.]\x1b[0m\r\n');
       }
@@ -186,14 +175,14 @@ export function openTerminal(sessionName, force = false) {
       return;
     }
     statusEl.textContent = 'desconectado';
-    dotEl.className = 'w-2.5 h-2.5 rounded-full bg-slate-500';
+    dotEl.dataset.state = 'closed';
     if (termInstance) termInstance.write('\r\n\x1b[33m[Conexão encerrada]\x1b[0m\r\n');
     setReconnectBanner(true, 'Conexão encerrada. Reconecte ou use --force para renovar o socket SSH.');
   };
 
   termSocket.onerror = () => {
     statusEl.textContent = 'erro na conexão';
-    dotEl.className = 'w-2.5 h-2.5 rounded-full bg-rose-500';
+    dotEl.dataset.state = 'error';
     setReconnectBanner(true, 'Erro na conexão do terminal. Tente Reconectar ou Reconectar (--force).');
   };
 

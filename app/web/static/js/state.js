@@ -4,11 +4,11 @@ export const SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 export const STANDARD_IDLE_OPTIONS = [0, 10, 15, 30, 60, 120];
 export const TABS = ['dashboard', 'presets', 'history', 'integrations'];
 export const BOOT_STAGES = [
-  { id: 'provisioning', label: '1. VM Colab' },
-  { id: 'bootstrapping', label: '2. Bootstrap' },
-  { id: 'tunneling', label: '3. Túnel' },
-  { id: 'healthcheck', label: '4. Healthcheck' },
-  { id: 'ready', label: '5. Pronto' },
+  { id: 'provisioning', label: 'Reservando a VM no Colab' },
+  { id: 'bootstrapping', label: 'Preparando o ambiente' },
+  { id: 'tunneling', label: 'Abrindo o túnel' },
+  { id: 'healthcheck', label: 'Verificando o modelo' },
+  { id: 'ready', label: 'Pronto' },
 ];
 
 export const state = {
@@ -29,6 +29,7 @@ export const state = {
   },
   pendingStarts: new Set(),
   pendingStops: new Set(),
+  rateEstimates: {},
 };
 
 /**
@@ -74,22 +75,73 @@ export function fmtDuration(sec) {
 export function formatTimestamp(epochSec, mode = 'datetime') {
   if (epochSec == null || Number.isNaN(Number(epochSec))) return '-';
   const date = new Date(Number(epochSec) * 1000);
-  return mode === 'time' ? date.toLocaleTimeString() : date.toLocaleString();
+  if (mode === 'time') {
+    return date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  }
+  return date.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 }
 
-/** Show a transient toast notification in the bottom-right stack. */
+/** Show a transient toast notification (centered pill with enter/leave motion). */
 export function showToast(msg, isError = false) {
   const box = document.getElementById('toast-container');
   if (!box) return;
-  const toast = el(
-    'div',
-    isError
-      ? 'rounded-lg px-4 py-2.5 text-xs font-medium border shadow-lg bg-rose-950/95 border-rose-700 text-rose-100'
-      : 'rounded-lg px-4 py-2.5 text-xs font-medium border shadow-lg bg-slate-900/95 border-emerald-600/60 text-emerald-200',
-    msg
-  );
+  const toast = el('div', 'cm-toast', msg);
+  toast.dataset.error = isError ? 'true' : 'false';
   box.appendChild(toast);
-  setTimeout(() => toast.remove(), 4500);
+  while (box.children.length > 3) box.firstElementChild.remove();
+  setTimeout(
+    () => {
+      toast.classList.add('leaving');
+      setTimeout(() => toast.remove(), 260);
+    },
+    isError ? 6000 : 3200
+  );
+}
+
+/** Styled confirmation dialog. Resolves true when confirmed. */
+export function confirmDialog({ title = 'Confirmar', message = '', confirmLabel = 'Confirmar', danger = false } = {}) {
+  const modal = document.getElementById('confirm-modal');
+  if (!modal) return Promise.resolve(window.confirm(message || title));
+  const okBtn = document.getElementById('confirm-ok');
+  const cancelBtn = document.getElementById('confirm-cancel');
+  document.getElementById('confirm-title').textContent = title;
+  document.getElementById('confirm-text').textContent = message;
+  okBtn.textContent = confirmLabel;
+  okBtn.className = `cm-btn ${danger ? 'cm-btn-danger' : 'cm-btn-primary'}`;
+  modal.classList.remove('hidden');
+  okBtn.focus();
+
+  return new Promise((resolve) => {
+    const done = (value) => {
+      modal.classList.add('hidden');
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      modal.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKey, true);
+      resolve(value);
+    };
+    const onOk = () => done(true);
+    const onCancel = () => done(false);
+    const onBackdrop = (ev) => {
+      if (ev.target === modal) done(false);
+    };
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation();
+        done(false);
+      }
+    };
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    modal.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKey, true);
+  });
 }
 
 /** Copy text to clipboard and notify the user via toast. */
@@ -138,4 +190,59 @@ export function extractErrorDetail(data, fallbackStatus) {
     return data.detail.map((d) => d.msg || JSON.stringify(d)).join('; ');
   }
   return data.detail || `HTTP ${fallbackStatus}`;
+}
+
+/** Format a number of compute units with at most 2 decimals. */
+export function fmtUnits(value, digits = 2) {
+  if (value == null || Number.isNaN(Number(value))) return '--';
+  return Number(value).toFixed(digits);
+}
+
+/** Human-friendly "how long the balance lasts" given balance and units/hour. */
+export function fmtBalanceHours(balance, rate) {
+  const b = Number(balance);
+  const r = Number(rate);
+  if (!Number.isFinite(b) || !Number.isFinite(r) || r <= 0) return '';
+  const hours = b / r;
+  if (hours >= 100) return `${Math.round(hours)} h`;
+  if (hours >= 1) return `${hours.toFixed(1).replace('.', ',')} h`;
+  return `${Math.max(1, Math.round(hours * 60))} min`;
+}
+
+/** Smoothly tween a numeric text node (respects prefers-reduced-motion). */
+export function tweenText(id, target, format = (v) => v.toFixed(2)) {
+  const node = document.getElementById(id);
+  if (!node) return;
+  const to = Number(target);
+  if (!Number.isFinite(to)) {
+    setText(id, '--');
+    return;
+  }
+  const from = node.dataset.value !== undefined ? Number(node.dataset.value) : null;
+  node.dataset.value = String(to);
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (from === null || from === to || reduce) {
+    node.textContent = format(to);
+    return;
+  }
+  const start = performance.now();
+  const dur = 500;
+  const step = (now) => {
+    const t = Math.min(1, (now - start) / dur);
+    const eased = 1 - (1 - t) ** 3;
+    node.textContent = format(from + (to - from) * eased);
+    if (t < 1 && node.dataset.value === String(to)) requestAnimationFrame(step);
+    else node.textContent = format(Number(node.dataset.value));
+  };
+  requestAnimationFrame(step);
+}
+
+/** Slide the thumb of a segmented control under its active button. */
+export function updateSegThumb(container) {
+  if (!container) return;
+  const thumb = container.querySelector('.cm-seg-thumb');
+  const active = container.querySelector('.cm-seg-btn[data-active="true"]');
+  if (!thumb || !active || active.offsetWidth === 0) return;
+  thumb.style.width = `${active.offsetWidth}px`;
+  thumb.style.transform = `translateX(${active.offsetLeft}px)`;
 }

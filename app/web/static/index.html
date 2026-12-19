@@ -2,672 +2,413 @@
 <html lang="pt-BR" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Colab Manager · v__APP_VERSION__</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#0a0a0c" />
+  <title>Colab Manager</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a84ff'/%3E%3Cpath d='M10 16h12M16 10v12' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css" />
   <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js"></script>
   <link rel="stylesheet" href="/static/styles.css?v=__APP_VERSION__" />
   <script type="module" src="/static/js/main.js?v=__APP_VERSION__"></script>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
-  <!-- Top Navbar -->
-  <nav class="sticky top-0 z-30 bg-slate-950/85 backdrop-blur border-b border-slate-800/80">
-    <div class="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
-      <div class="flex items-center gap-4 min-w-0">
-        <div class="flex items-center gap-2.5 shrink-0">
-          <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center font-bold text-xs text-white shadow">CM</div>
-          <span class="font-semibold tracking-tight text-white">Colab Manager</span>
-          <span class="hidden sm:inline-block px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-[10px] font-mono text-slate-400">v__APP_VERSION__</span>
-          <span id="sse-pill" data-state="connecting" title="Conexão SSE em tempo real"
-            class="sse-pill inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border">
-            <span class="sse-pill-dot w-1.5 h-1.5 rounded-full"></span>
-            <span class="sse-pill-label">Conectando</span>
-          </span>
-          <button type="button" id="colab-auth-pill" data-action="refresh-colab-auth" data-state="unknown"
-            title="Status da autenticação Google Colab (clique para reverificar)"
-            class="colab-auth-pill inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border cursor-pointer hover:brightness-110 transition">
-            <span class="colab-auth-dot w-1.5 h-1.5 rounded-full"></span>
-            <span class="colab-auth-label">Colab: --</span>
-          </button>
-        </div>
-
-        <div class="flex items-center gap-1 overflow-x-auto">
-          <button type="button" id="tab-btn-dashboard" data-action="switch-tab" data-tab="dashboard" data-active="true"
-            class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 border border-transparent transition flex items-center gap-1.5 whitespace-nowrap">
-            Dashboard
-            <span id="nav-active-badge" class="hidden px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold tabular-nums">0</span>
-          </button>
-          <button type="button" id="tab-btn-presets" data-action="switch-tab" data-tab="presets" data-active="false"
-            class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 border border-transparent transition whitespace-nowrap">
-            Presets
-          </button>
-          <button type="button" id="tab-btn-history" data-action="switch-tab" data-tab="history" data-active="false"
-            class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 border border-transparent transition whitespace-nowrap">
-            Histórico
-          </button>
-          <button type="button" id="tab-btn-integrations" data-action="switch-tab" data-tab="integrations" data-active="false"
-            class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 border border-transparent transition whitespace-nowrap">
-            Integrações &amp; API
-          </button>
-        </div>
+<body class="cm-body">
+  <!-- Header -->
+  <header class="cm-header">
+    <div class="cm-wrap cm-header-in">
+      <div class="cm-brand">
+        <span class="cm-mark" aria-hidden="true"></span>
+        <span class="cm-brand-name">Colab Manager</span>
       </div>
 
-      <div class="flex items-center gap-2.5 shrink-0">
-        <div class="hidden md:flex items-center gap-3 text-xs bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5">
-          <span class="text-slate-400">Saldo: <strong id="nav-balance" class="text-emerald-400 tabular-nums">--</strong></span>
-          <span class="text-slate-700">|</span>
-          <span class="text-slate-400">Taxa: <strong id="nav-rate" class="text-amber-400 tabular-nums">--</strong></span>
+      <nav class="cm-seg cm-desktop-only" id="main-tabs" aria-label="Seções">
+        <span class="cm-seg-thumb" aria-hidden="true"></span>
+        <button type="button" id="tab-btn-dashboard" data-action="switch-tab" data-tab="dashboard" data-active="true" class="cm-seg-btn">
+          Início<span id="nav-active-badge" class="cm-badge hidden">0</span>
+        </button>
+        <button type="button" id="tab-btn-presets" data-action="switch-tab" data-tab="presets" data-active="false" class="cm-seg-btn">Ambientes</button>
+        <button type="button" id="tab-btn-history" data-action="switch-tab" data-tab="history" data-active="false" class="cm-seg-btn">Histórico</button>
+        <button type="button" id="tab-btn-integrations" data-action="switch-tab" data-tab="integrations" data-active="false" class="cm-seg-btn">API</button>
+      </nav>
+
+      <div class="cm-header-right">
+        <div class="cm-balance" title="Saldo de Compute Units e consumo atual">
+          <span class="cm-balance-v" id="nav-balance">--</span>
+          <span class="cm-balance-u">units</span>
+          <span class="cm-balance-rate" id="nav-rate"></span>
         </div>
-        <span id="auth-user-badge" title="Sessão autenticada"
-          class="hidden sm:inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[11px] font-mono text-slate-300 max-w-[160px] truncate"></span>
-        <button type="button" id="btn-login" data-action="open-auth-modal"
-          class="hidden px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition">
-          Entrar
+        <button type="button" id="colab-auth-pill" data-action="refresh-colab-auth" data-state="unknown"
+          title="Status do login no Google Colab (clique para reverificar)" class="cm-status colab-auth-pill">
+          <span class="colab-auth-dot cm-dot"></span>
+          <span class="colab-auth-label">Colab</span>
         </button>
-        <button type="button" id="btn-logout" data-action="logout" title="Encerrar sessão no painel"
-          class="hidden px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-300 hover:text-white border border-slate-800 transition">
-          Sair
-        </button>
-        <button type="button" id="btn-sync" data-action="sync"
-          class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-300 border border-slate-800 transition">
-          Sincronizar
-        </button>
+        <span id="sse-pill" data-state="connecting" title="Atualização ao vivo" class="cm-live sse-pill">
+          <span class="sse-pill-dot cm-dot"></span>
+          <span class="sse-pill-label">Conectando</span>
+        </span>
+        <span id="auth-user-badge" class="cm-user hidden" title="Sessão autenticada"></span>
+        <button type="button" id="btn-login" data-action="open-auth-modal" class="cm-btn cm-btn-primary cm-btn-sm hidden">Entrar</button>
+        <button type="button" id="btn-logout" data-action="logout" title="Sair do painel" class="cm-btn cm-btn-ghost cm-btn-sm hidden">Sair</button>
       </div>
     </div>
+  </header>
+
+  <!-- Bottom tab bar (mobile) -->
+  <nav class="cm-tabbar cm-mobile-only" aria-label="Seções">
+    <button type="button" data-action="switch-tab" data-tab="dashboard" data-active="true" class="cm-tab">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4v-5H9v5H5a1 1 0 0 1-1-1z"/></svg>
+      <span>Início</span><i id="tabbar-badge" class="cm-tab-dot hidden"></i>
+    </button>
+    <button type="button" data-action="switch-tab" data-tab="presets" data-active="false" class="cm-tab">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="6" rx="2"/><rect x="4" y="13" width="16" height="6" rx="2"/></svg>
+      <span>Ambientes</span>
+    </button>
+    <button type="button" data-action="switch-tab" data-tab="history" data-active="false" class="cm-tab">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
+      <span>Histórico</span>
+    </button>
+    <button type="button" data-action="switch-tab" data-tab="integrations" data-active="false" class="cm-tab">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12"/></svg>
+      <span>API</span>
+    </button>
   </nav>
 
-  <!-- Toast Stack -->
-  <div id="toast-container" class="fixed bottom-4 right-4 z-50 space-y-2 max-w-sm"></div>
+  <div id="toast-container" class="cm-toasts" aria-live="polite"></div>
 
-  <main class="max-w-6xl mx-auto px-4 py-6">
-    <!-- TAB: DASHBOARD -->
-    <section id="tab-dashboard" class="space-y-6">
-      <!-- Colab Auth Alert Banner -->
-      <div id="colab-auth-banner" class="hidden rounded-xl border p-4 flex flex-wrap items-start justify-between gap-4 bg-amber-950/40 border-amber-700/70">
-        <div class="space-y-1 min-w-0 flex-1">
-          <div id="colab-auth-banner-title" class="text-sm font-semibold text-amber-200">Autenticação do Google Colab requer atenção</div>
-          <p id="colab-auth-banner-detail" class="text-xs font-mono text-amber-100/90 break-words"></p>
-          <p id="colab-auth-banner-hint" class="text-[11px] text-amber-200/80"></p>
+  <main class="cm-wrap cm-main">
+    <!-- INÍCIO -->
+    <section id="tab-dashboard" class="cm-view">
+      <div id="colab-auth-banner" class="cm-alert hidden" data-severity="warn" role="alert">
+        <div class="cm-alert-text">
+          <div id="colab-auth-banner-title" class="cm-alert-title">Login do Google Colab requer atenção</div>
+          <p id="colab-auth-banner-detail" class="cm-alert-detail"></p>
+          <p id="colab-auth-banner-hint" class="cm-alert-hint"></p>
         </div>
-        <div class="flex flex-wrap items-center gap-2 shrink-0">
-          <button type="button" id="btn-colab-recheck" data-action="refresh-colab-auth"
-            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-100 border border-slate-700 transition">
-            Reverificar
-          </button>
-          <button type="button" id="btn-colab-logout" data-action="logout-colab-auth"
-            class="px-3 py-1.5 rounded-lg bg-rose-900/70 hover:bg-rose-800 text-xs font-medium text-rose-100 border border-rose-700/70 transition">
-            Limpar credenciais Colab
-          </button>
+        <div class="cm-alert-actions">
+          <button type="button" id="btn-colab-recheck" data-action="refresh-colab-auth" class="cm-btn cm-btn-secondary cm-btn-sm">Reverificar</button>
+          <button type="button" id="btn-colab-logout" data-action="logout-colab-auth" class="cm-btn cm-btn-ghost cm-btn-sm cm-danger-text">Limpar credenciais</button>
         </div>
       </div>
 
-      <!-- KPI Row -->
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div class="bg-slate-900/80 border border-slate-800/90 rounded-xl p-4">
-          <div class="text-[11px] uppercase tracking-wider text-slate-400">Saldo Colab</div>
-          <div id="kpi-balance" class="text-2xl font-bold text-emerald-400 mt-1 tabular-nums">--</div>
-          <div class="text-[11px] text-slate-500 mt-0.5">compute units</div>
-        </div>
-        <div class="bg-slate-900/80 border border-slate-800/90 rounded-xl p-4">
-          <div class="text-[11px] uppercase tracking-wider text-slate-400">Consumo Atual</div>
-          <div id="kpi-rate" class="text-2xl font-bold text-amber-400 mt-1 tabular-nums">--</div>
-          <div class="text-[11px] text-slate-500 mt-0.5">units / hora</div>
-        </div>
-        <div class="bg-slate-900/80 border border-slate-800/90 rounded-xl p-4">
-          <div class="text-[11px] uppercase tracking-wider text-slate-400">Sessões Ativas</div>
-          <div id="kpi-active" class="text-2xl font-bold text-sky-400 mt-1 tabular-nums">--</div>
-          <div id="kpi-sync-time" class="text-[11px] text-slate-500 mt-0.5 tabular-nums">--</div>
-        </div>
-        <div class="bg-slate-900/80 border border-slate-800/90 rounded-xl p-4">
-          <div class="text-[11px] uppercase tracking-wider text-slate-400">Gasto no Histórico</div>
-          <div id="kpi-history-units" class="text-2xl font-bold text-purple-400 mt-1 tabular-nums">--</div>
-          <div class="text-[11px] text-slate-500 mt-0.5">compute units est.</div>
-        </div>
+      <div class="cm-section-head">
+        <h1 id="dash-title">Sessões</h1>
+        <span id="dash-sub" class="cm-sub"></span>
       </div>
+      <div id="active-sessions" class="cm-stack"></div>
 
-      <!-- Active Sessions -->
-      <div class="space-y-3">
-        <div class="flex items-center justify-between">
-          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Sessões Ativas</h2>
-        </div>
-        <div id="active-sessions" class="space-y-3"></div>
+      <div class="cm-section-head cm-section-head-gap">
+        <h2 id="quick-title">Iniciar um ambiente</h2>
+        <button type="button" data-action="switch-tab" data-tab="presets" class="cm-link">Gerenciar</button>
       </div>
-
-      <!-- Quick Start Presets -->
-      <div class="space-y-3">
-        <div class="flex items-center justify-between">
-          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Iniciar Rápido</h2>
-          <button type="button" data-action="switch-tab" data-tab="presets" class="text-xs text-sky-400 hover:text-sky-300">Gerenciar presets →</button>
-        </div>
-        <div id="quick-presets-grid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
-      </div>
+      <div id="quick-presets-grid" class="cm-grid"></div>
     </section>
 
-    <!-- TAB: PRESETS -->
-    <section id="tab-presets" class="hidden space-y-5">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 class="text-lg font-semibold text-white">Presets de Ambiente</h2>
-          <p class="text-xs text-slate-400">Configure GPUs, modelos Ollama, auto-stop, runtime máximo e scripts de inicialização.</p>
-        </div>
-        <div class="flex items-center gap-2">
-          <button type="button" data-action="open-preset-modal" class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition">
-            + Novo Preset
-          </button>
-          <button type="button" id="btn-yaml-toggle" data-action="toggle-yaml" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300 border border-slate-700 transition">
-            Editar YAML
-          </button>
+    <!-- AMBIENTES -->
+    <section id="tab-presets" class="cm-view hidden">
+      <div class="cm-section-head">
+        <h1>Ambientes</h1>
+        <div class="cm-head-actions">
+          <button type="button" id="btn-yaml-toggle" data-action="toggle-yaml" class="cm-btn cm-btn-ghost cm-btn-sm">Editar YAML</button>
+          <button type="button" data-action="open-preset-modal" class="cm-btn cm-btn-primary cm-btn-sm">Novo ambiente</button>
         </div>
       </div>
 
-      <div id="presets-yaml-panel" class="hidden bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <span class="text-xs font-mono text-slate-300">presets.yaml</span>
-            <span id="yaml-dirty-badge" class="hidden px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-semibold">
-              Alterações não salvas
-            </span>
+      <div id="presets-yaml-panel" class="cm-card cm-yaml hidden">
+        <div class="cm-yaml-bar">
+          <div class="cm-row">
+            <span class="cm-mono cm-muted">presets.yaml</span>
+            <span id="yaml-dirty-badge" class="cm-pill cm-pill-warn hidden">Alterações não salvas</span>
           </div>
-          <div class="flex items-center gap-2">
-            <span class="hidden sm:inline text-[11px] text-slate-500 font-mono">Ctrl+S para salvar</span>
-            <button type="button" id="btn-yaml-reload" data-action="reload-yaml" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300 border border-slate-700">
-              Recarregar
-            </button>
-            <button type="button" id="btn-yaml-revert" data-action="revert-yaml" class="hidden px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300 border border-slate-700">
-              Descartar
-            </button>
-            <button type="button" id="btn-yaml-save" data-action="save-yaml" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">
-              Salvar YAML
-            </button>
+          <div class="cm-row">
+            <button type="button" id="btn-yaml-reload" data-action="reload-yaml" class="cm-btn cm-btn-ghost cm-btn-sm">Recarregar</button>
+            <button type="button" id="btn-yaml-revert" data-action="revert-yaml" class="cm-btn cm-btn-ghost cm-btn-sm hidden">Descartar</button>
+            <button type="button" id="btn-yaml-save" data-action="save-yaml" class="cm-btn cm-btn-primary cm-btn-sm">Salvar<span class="cm-kbd cm-desktop-only">⌘S</span></button>
           </div>
         </div>
-        <div id="yaml-error" class="hidden text-xs text-rose-200 bg-rose-950/70 border border-rose-700/70 rounded-lg px-3 py-2 font-mono whitespace-pre-wrap"></div>
-        <textarea id="yaml-textarea" rows="20" spellcheck="false"
-          class="w-full bg-slate-950 text-slate-200 font-mono text-xs p-3 rounded-lg border border-slate-800 focus:outline-none focus:border-sky-500 leading-relaxed"></textarea>
+        <div id="yaml-error" class="cm-inline-error hidden"></div>
+        <textarea id="yaml-textarea" rows="18" spellcheck="false" class="cm-code-input"></textarea>
       </div>
 
-      <div id="presets-manage-grid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+      <div id="presets-manage-grid" class="cm-list"></div>
     </section>
 
-    <!-- TAB: HISTORY -->
-    <section id="tab-history" class="hidden space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 class="text-lg font-semibold text-white">Histórico de Sessões</h2>
-          <p class="text-xs text-slate-400">Registro salvo em SQLite com duração e consumo estimado de Compute Units.</p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <button type="button" data-action="export-history-csv"
-            class="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-xs font-medium text-emerald-300 border border-emerald-600/40 transition">
-            Exportar CSV
-          </button>
-          <button type="button" data-action="load-history"
-            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 border border-slate-700">
-            Recarregar
-          </button>
+    <!-- HISTÓRICO -->
+    <section id="tab-history" class="cm-view hidden">
+      <div class="cm-section-head">
+        <h1>Histórico</h1>
+        <div class="cm-head-actions">
+          <button type="button" data-action="export-history-csv" class="cm-btn cm-btn-ghost cm-btn-sm">Exportar CSV</button>
         </div>
       </div>
 
-      <!-- Compact History Filters -->
-      <div class="flex flex-wrap items-end gap-2.5 bg-slate-900/80 border border-slate-800 rounded-xl p-3 text-xs">
-        <div>
-          <label for="history-filter-preset" class="block text-[11px] text-slate-400 mb-1">Preset</label>
-          <input id="history-filter-preset" type="text" list="history-preset-list" data-history-filter="preset_id"
-            placeholder="Todos"
-            class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 font-mono w-40 focus:outline-none focus:border-sky-500" />
-          <datalist id="history-preset-list"></datalist>
-        </div>
-        <div>
-          <label for="history-filter-gpu" class="block text-[11px] text-slate-400 mb-1">GPU</label>
-          <select id="history-filter-gpu" data-history-filter="gpu"
-            class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-sky-500">
-            <option value="">Todas</option>
-            <option value="L4">L4</option>
-            <option value="T4">T4</option>
-            <option value="G4">G4</option>
-            <option value="A100">A100</option>
-            <option value="H100">H100</option>
-            <option value="none">none</option>
-          </select>
-        </div>
-        <div>
-          <label for="history-filter-reason" class="block text-[11px] text-slate-400 mb-1">Motivo</label>
-          <select id="history-filter-reason" data-history-filter="stop_reason"
-            class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-sky-500">
-            <option value="">Todos</option>
-            <option value="manual">manual</option>
-            <option value="idle_timeout">idle_timeout</option>
-            <option value="max_runtime">max_runtime</option>
-            <option value="external">external</option>
-          </select>
-        </div>
-        <div>
-          <label for="history-filter-limit" class="block text-[11px] text-slate-400 mb-1">Limite</label>
-          <select id="history-filter-limit" data-history-filter="limit"
-            class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 tabular-nums focus:outline-none focus:border-sky-500">
-            <option value="30" selected>30</option>
-            <option value="100">100</option>
-            <option value="500">500</option>
-          </select>
-        </div>
+      <div class="cm-summary" id="history-summary">
+        <div class="cm-summary-item"><span class="cm-summary-v" id="hist-total-units">--</span><span class="cm-summary-l">units gastas (total)</span></div>
+        <div class="cm-summary-item"><span class="cm-summary-v" id="hist-count">--</span><span class="cm-summary-l">sessões listadas</span></div>
+        <div class="cm-summary-item"><span class="cm-summary-v" id="hist-time">--</span><span class="cm-summary-l">tempo somado</span></div>
       </div>
 
-      <div class="overflow-x-auto bg-slate-900 border border-slate-800 rounded-xl">
-        <table class="w-full text-left text-xs">
-          <thead class="bg-slate-800/60 text-slate-400 uppercase text-[11px]">
+      <div class="cm-filters">
+        <input id="history-filter-preset" type="text" list="history-preset-list" data-history-filter="preset_id"
+          placeholder="Ambiente" aria-label="Filtrar por ambiente" class="cm-input cm-input-sm" />
+        <datalist id="history-preset-list"></datalist>
+        <select id="history-filter-gpu" data-history-filter="gpu" aria-label="Filtrar por GPU" class="cm-input cm-input-sm">
+          <option value="">Todas as GPUs</option>
+          <option value="L4">L4</option>
+          <option value="T4">T4</option>
+          <option value="G4">G4</option>
+          <option value="A100">A100</option>
+          <option value="H100">H100</option>
+          <option value="none">Somente CPU</option>
+        </select>
+        <select id="history-filter-reason" data-history-filter="stop_reason" aria-label="Filtrar por motivo" class="cm-input cm-input-sm">
+          <option value="">Qualquer motivo</option>
+          <option value="manual">Encerrada por você</option>
+          <option value="idle_timeout">Inatividade</option>
+          <option value="max_runtime">Tempo máximo</option>
+          <option value="external">Fora do painel</option>
+        </select>
+        <select id="history-filter-limit" data-history-filter="limit" aria-label="Quantidade" class="cm-input cm-input-sm">
+          <option value="30" selected>Últimas 30</option>
+          <option value="100">Últimas 100</option>
+          <option value="500">Últimas 500</option>
+        </select>
+      </div>
+
+      <div class="cm-card cm-table-wrap">
+        <table class="cm-table">
+          <thead>
             <tr>
-              <th class="px-4 py-2.5">Sessão</th>
-              <th class="px-4 py-2.5">Preset</th>
-              <th class="px-4 py-2.5">GPU</th>
-              <th class="px-4 py-2.5">Início</th>
-              <th class="px-4 py-2.5">Duração</th>
-              <th class="px-4 py-2.5">Taxa/hr</th>
-              <th class="px-4 py-2.5">Est. Units</th>
-              <th class="px-4 py-2.5">Motivo</th>
-              <th class="px-4 py-2.5">Ator</th>
+              <th>Sessão</th><th>GPU</th><th>Início</th><th class="cm-num">Duração</th>
+              <th class="cm-num">Units</th><th>Motivo</th>
             </tr>
           </thead>
-          <tbody id="history-body" class="divide-y divide-slate-800 text-slate-300"></tbody>
+          <tbody id="history-body"></tbody>
         </table>
       </div>
     </section>
 
-    <!-- TAB: INTEGRATIONS & API -->
-    <section id="tab-integrations" class="hidden space-y-6">
-      <div class="flex flex-wrap items-end justify-between gap-4 bg-slate-900/80 border border-slate-800 rounded-xl p-4">
-        <div class="space-y-1">
-          <h2 class="text-lg font-semibold text-white">Integrações &amp; API HTTP</h2>
-          <p class="text-xs text-slate-400">Snippets prontos para automatizar runtimes sob demanda em aplicações Python, clientes OpenAI-compatible e pipelines via <code class="text-sky-300">curl</code>.</p>
-        </div>
-        <div class="flex flex-wrap items-center gap-3 text-xs">
-          <div>
-            <label for="integrations-preset-select" class="block text-[11px] text-slate-400 mb-1">Preset de referência</label>
-            <select id="integrations-preset-select" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-slate-200 font-mono"></select>
-          </div>
-          <div>
-            <label for="integrations-base-url" class="block text-[11px] text-slate-400 mb-1">URL do Manager</label>
-            <input id="integrations-base-url" type="text" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-slate-200 font-mono w-56" />
-          </div>
-        </div>
+    <!-- API -->
+    <section id="tab-integrations" class="cm-view hidden">
+      <div class="cm-section-head">
+        <h1>API</h1>
+        <span class="cm-sub">Use um ambiente a partir de scripts e ferramentas.</span>
       </div>
 
-      <div class="grid grid-cols-1 gap-4">
-        <!-- Python SDK Snippet -->
-        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
-          <div class="flex items-center justify-between px-4 py-2.5 bg-slate-950/70 border-b border-slate-800">
-            <div>
-              <span id="snippet-python-title" class="text-xs font-semibold text-white">Python (OpenAI SDK + finally: stop)</span>
-              <span id="snippet-python-desc" class="ml-2 text-[11px] text-slate-400">Sobe o preset com <code class="text-emerald-300">?wait=true</code>, roda inferência com <code class="text-sky-300">with OpenAI(...) as client:</code> e garante encerramento no <code class="text-amber-300">finally</code>.</span>
-            </div>
-            <button type="button" data-action="copy-target" data-target="snippet-python"
-              class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-sky-300 border border-slate-700 transition">
-              Copiar
-            </button>
-          </div>
-          <pre id="snippet-python" class="p-4 text-xs font-mono text-slate-200 overflow-x-auto leading-relaxed"></pre>
-        </div>
-
-        <!-- OpenAI-compatible / Agents Env Vars -->
-        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
-          <div class="flex items-center justify-between px-4 py-2.5 bg-slate-950/70 border-b border-slate-800">
-            <div>
-              <span id="snippet-env-title" class="text-xs font-semibold text-white">Clientes OpenAI-compatible / Agentes (Variáveis de Ambiente)</span>
-              <span id="snippet-env-desc" class="ml-2 text-[11px] text-slate-400">Aponta clientes e agentes locais para o túnel OpenAI-compatible/Ollama.</span>
-            </div>
-            <button type="button" data-action="copy-target" data-target="snippet-env"
-              class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-sky-300 border border-slate-700 transition">
-              Copiar
-            </button>
-          </div>
-          <pre id="snippet-env" class="p-4 text-xs font-mono text-slate-200 overflow-x-auto leading-relaxed"></pre>
-        </div>
-
-        <!-- curl -->
-        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
-          <div class="flex items-center justify-between px-4 py-2.5 bg-slate-950/70 border-b border-slate-800">
-            <div>
-              <span id="snippet-curl-title" class="text-xs font-semibold text-white">curl (Start síncrono, Inferência e Stop)</span>
-              <span id="snippet-curl-desc" class="ml-2 text-[11px] text-slate-400">Comandos diretos para shell scripts e healthchecks.</span>
-            </div>
-            <button type="button" data-action="copy-target" data-target="snippet-curl"
-              class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-sky-300 border border-slate-700 transition">
-              Copiar
-            </button>
-          </div>
-          <pre id="snippet-curl" class="p-4 text-xs font-mono text-slate-200 overflow-x-auto leading-relaxed"></pre>
-        </div>
+      <div class="cm-card cm-api-controls">
+        <label class="cm-field">
+          <span>Ambiente</span>
+          <select id="integrations-preset-select" class="cm-input"></select>
+        </label>
+        <label class="cm-field">
+          <span>Endereço deste painel</span>
+          <input id="integrations-base-url" type="text" class="cm-input cm-mono" />
+        </label>
       </div>
 
-      <!-- Endpoints Table -->
-      <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
-        <div class="px-4 py-3 bg-slate-950/70 border-b border-slate-800">
-          <h3 class="text-sm font-semibold text-white">Referência de Endpoints</h3>
+      <div class="cm-card cm-snippet">
+        <div class="cm-snippet-bar">
+          <div class="cm-seg cm-seg-sm" id="snippet-tabs" role="tablist">
+            <span class="cm-seg-thumb" aria-hidden="true"></span>
+            <button type="button" class="cm-seg-btn" data-action="snippet-tab" data-snippet="python" data-active="true">Python</button>
+            <button type="button" class="cm-seg-btn" data-action="snippet-tab" data-snippet="curl" data-active="false">curl</button>
+            <button type="button" class="cm-seg-btn" data-action="snippet-tab" data-snippet="env" data-active="false">Variáveis</button>
+          </div>
+          <button type="button" data-action="copy-snippet" class="cm-btn cm-btn-secondary cm-btn-sm">Copiar</button>
         </div>
-        <div class="overflow-x-auto">
-          <table class="w-full text-left text-xs">
-            <thead class="bg-slate-800/50 text-slate-400 uppercase text-[11px]">
-              <tr>
-                <th class="px-4 py-2.5">Método</th>
-                <th class="px-4 py-2.5">Rota</th>
-                <th class="px-4 py-2.5">Descrição</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-800 text-slate-300">
-              <tr>
-                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/healthz</td>
-                <td class="px-4 py-2">Healthcheck da aplicação (sem autenticação).</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/auth/status</td>
-                <td class="px-4 py-2">Retorna estado da autenticação, método ativo, Google OAuth2 e modo Colab.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/auth/login</td>
-                <td class="px-4 py-2">Autentica via API Key e emite cookie <code>HttpOnly</code> de sessão.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/auth/logout</td>
-                <td class="px-4 py-2">Encerra a sessão web limpando o cookie <code>HttpOnly</code>.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/auth/google/login</td>
-                <td class="px-4 py-2">Inicia fluxo de login via Google OAuth2 quando habilitado.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/colab/auth?refresh=true</td>
-                <td class="px-4 py-2">Verifica status de autenticação e chave SSH do <code>google-colab-cli</code>.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/colab/auth/logout</td>
-                <td class="px-4 py-2">Desconecta credenciais locais do <code>google-colab-cli</code>.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/overview?refresh=false</td>
-                <td class="px-4 py-2">Saldo Colab, taxa/hr, status <code>colab_auth</code>, sessões gerenciadas e externas.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/events</td>
-                <td class="px-4 py-2">Stream SSE em tempo real com snapshots do overview.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/presets</td>
-                <td class="px-4 py-2">Lista presets estruturados e conteúdo bruto de <code>presets.yaml</code>.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-amber-300">PUT</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/presets</td>
-                <td class="px-4 py-2">Valida e salva <code>presets.yaml</code> completo (<code>{"content": "..."}</code>).</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/presets/{preset_id}</td>
-                <td class="px-4 py-2">Cria ou atualiza um preset individual.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-rose-300">DELETE</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/presets/{preset_id}</td>
-                <td class="px-4 py-2">Remove um preset de <code>presets.yaml</code>.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/presets/{preset_id}/start?wait=false&amp;timeout_sec=600</td>
-                <td class="px-4 py-2">Inicia VM + bootstrap + túnel. Com <code>wait=true</code>, aguarda <code>ready</code> antes de responder.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/sessions</td>
-                <td class="px-4 py-2">Lista sessões gerenciadas e não gerenciadas ativas.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/sessions/{session_name}</td>
-                <td class="px-4 py-2">Retorna estado atual, portas, URLs e logs de uma sessão.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/sessions/{session_name}/health</td>
-                <td class="px-4 py-2">Executa healthcheck do túnel/Ollama da sessão e registra atividade.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/sessions/{session_name}/stop</td>
-                <td class="px-4 py-2">Encerra túnel local e VM no Colab.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/sessions/{session_name}/keepalive</td>
-                <td class="px-4 py-2">Liga/desliga pings periódicos (<code>{"enabled": true|false}</code>).</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/sessions/{session_name}/idle-timeout</td>
-                <td class="px-4 py-2">Ajusta auto-stop por inatividade em minutos (<code>{"minutes": 30}</code>).</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-sky-300">POST</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/sessions/{session_name}/touch</td>
-                <td class="px-4 py-2">Reseta o timer de inatividade da sessão.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/history?limit=30</td>
-                <td class="px-4 py-2">Histórico de sessões filtrável (<code>preset_id</code>, <code>gpu</code>, <code>stop_reason</code>, <code>limit</code>) no SQLite.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-emerald-300">GET</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/api/history.csv?limit=30</td>
-                <td class="px-4 py-2">Exporta histórico de sessões filtrado em formato CSV.</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-2 font-mono text-indigo-300">WS</td>
-                <td class="px-4 py-2 font-mono text-slate-100">/ws/terminal/{session_name}?force=false</td>
-                <td class="px-4 py-2">Terminal interativo PTY via SSH ControlMaster (<code>force=true</code> força nova conexão).</td>
-              </tr>
+        <p id="snippet-desc" class="cm-snippet-desc"></p>
+        <pre id="snippet-python" class="cm-pre" data-snippet-pane="python"></pre>
+        <pre id="snippet-curl" class="cm-pre hidden" data-snippet-pane="curl"></pre>
+        <pre id="snippet-env" class="cm-pre hidden" data-snippet-pane="env"></pre>
+      </div>
+
+      <details class="cm-card cm-details">
+        <summary>Referência dos endpoints <span class="cm-muted">(24)</span></summary>
+        <div class="cm-table-wrap">
+          <table class="cm-table cm-table-compact">
+            <thead><tr><th>Método</th><th>Rota</th><th>O que faz</th></tr></thead>
+            <tbody>
+              <tr><td><b class="m-get">GET</b></td><td class="cm-mono">/healthz</td><td>Healthcheck (sem autenticação).</td></tr>
+              <tr><td><b class="m-get">GET</b></td><td class="cm-mono">/api/auth/status</td><td>Estado da autenticação e do modo Colab.</td></tr>
+              <tr><td><b class="m-post">POST</b></td><td class="cm-mono">/api/auth/login</td><td>Login com chave de API (cookie de sessão).</td></tr>
+              <tr><td><b class="m-post">POST</b></td><td class="cm-mono">/api/auth/logout</td><td>Encerra a sessão web.</td></tr>
+              <tr><td><b class="m-get">GET</b></td><td class="cm-mono">/api/auth/google/login</td><td>Inicia o login com Google (se habilitado).</td></tr>
+              <tr><td><b class="m-get">GET</b></td><td class="cm-mono">/api/colab/auth?refresh=true</td><td>Verifica o login e a chave SSH do Colab.</td></tr>
+              <tr><td><b class="m-post">POST</b></td><td class="cm-mono">/api/colab/auth/logout</td><td>Limpa as credenciais locais do Colab.</td></tr>
+              <tr><td><b class="m-get">GET</b></td><td class="cm-mono">/api/overview?refresh=false</td><td>Saldo, consumo, login e sessões.</td></tr>
+              <tr><td><b class="m-get">GET</b></td><td class="cm-mono">/api/events</td><td>Fluxo SSE com atualizações em tempo real.</td></tr>
+              <tr><td><b class="m-get">GET</b></td><td class="cm-mono">/api/presets</td><td>Lista os ambientes e o YAML bruto.</td></tr>
+              <tr><td><b class="m-put">PUT</b></td><td class="cm-mono">/api/presets</td><td>Valida e salva o <code>presets.yaml</code> inteiro.</td></tr>
+              <tr><td><b class="m-post">POST</b></td><td class="cm-mono">/api/presets/{preset_id}</td><td>Cria ou atualiza um ambiente.</td></tr>
+              <tr><td><b class="m-del">DELETE</b></td><td class="cm-mono">/api/presets/{preset_id}</td><td>Remove um ambiente.</td></tr>
+              <tr><td><b class="m-post">POST</b></td><td class="cm-mono">/api/presets/{preset_id}/start?wait=false&amp;timeout_sec=600</td><td>Inicia VM, preparo e túnel. Com <code>wait=true</code> espera ficar pronto.</td></tr>
+              <tr><td><b class="m-get">GET</b></td><td class="cm-mono">/api/sessions</td><td>Lista as sessões ativas.</td></tr>
+              <tr><td><b class="m-get">GET</b></td><td class="cm-mono">/api/sessions/{session_name}</td><td>Estado, portas, URLs e logs de uma sessão.</td></tr>
+              <tr><td><b class="m-get">GET</b></td><td class="cm-mono">/api/sessions/{session_name}/health</td><td>Testa o túnel e o Ollama da sessão.</td></tr>
+              <tr><td><b class="m-post">POST</b></td><td class="cm-mono">/api/sessions/{session_name}/stop</td><td>Encerra o túnel e a VM.</td></tr>
+              <tr><td><b class="m-post">POST</b></td><td class="cm-mono">/api/sessions/{session_name}/keepalive</td><td>Liga ou desliga os pings (<code>{"enabled": true}</code>).</td></tr>
+              <tr><td><b class="m-post">POST</b></td><td class="cm-mono">/api/sessions/{session_name}/idle-timeout</td><td>Ajusta o auto-stop em minutos (<code>{"minutes": 30}</code>).</td></tr>
+              <tr><td><b class="m-post">POST</b></td><td class="cm-mono">/api/sessions/{session_name}/touch</td><td>Zera o contador de inatividade.</td></tr>
+              <tr><td><b class="m-get">GET</b></td><td class="cm-mono">/api/history?limit=30</td><td>Histórico filtrável (<code>preset_id</code>, <code>gpu</code>, <code>stop_reason</code>).</td></tr>
+              <tr><td><b class="m-get">GET</b></td><td class="cm-mono">/api/history.csv?limit=30</td><td>Exporta o histórico em CSV.</td></tr>
+              <tr><td><b class="m-ws">WS</b></td><td class="cm-mono">/ws/terminal/{session_name}?force=false</td><td>Terminal interativo (PTY via SSH).</td></tr>
             </tbody>
           </table>
         </div>
-      </div>
+      </details>
     </section>
+
+    <footer class="cm-footer"><span>Colab Manager v__APP_VERSION__</span></footer>
   </main>
 
-  <!-- Auth Modal -->
-  <div id="auth-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-md p-5 space-y-4 shadow-2xl">
-      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-        <h3 class="text-base font-semibold text-white">Autenticação · Colab Manager</h3>
-        <button type="button" data-action="close-auth-modal" class="text-slate-400 hover:text-white text-sm">✕</button>
+  <!-- Login -->
+  <div id="auth-modal" class="cm-overlay hidden">
+    <div class="cm-modal cm-modal-sm" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+      <div class="cm-modal-head">
+        <h3 id="auth-title">Entrar</h3>
+        <button type="button" data-action="close-auth-modal" class="cm-icon-btn" aria-label="Fechar">✕</button>
       </div>
-      <p class="text-xs text-slate-400">
-        Informe a <code class="text-sky-300">COLAB_MANAGER_API_KEY</code> ou uma das chaves nomeadas configuradas em <code class="text-sky-300">COLAB_MANAGER_API_KEYS</code> no servidor para iniciar uma sessão autenticada via cookie <code class="text-slate-300">HttpOnly</code>.
-      </p>
-      <div id="auth-error" class="hidden text-xs text-rose-200 bg-rose-950/70 border border-rose-700/70 rounded-lg px-3 py-2"></div>
-      <form id="auth-form" class="space-y-3 text-xs">
-        <div>
-          <label for="auth-api-key-input" class="block text-slate-400 mb-1">API Key</label>
-          <input id="auth-api-key-input" type="password" autocomplete="current-password" placeholder="Cole sua API Key aqui"
-            class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 font-mono focus:outline-none focus:border-sky-500" />
-        </div>
-        <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
-          <button type="button" data-action="close-auth-modal" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300">Cancelar</button>
-          <button type="submit" id="btn-auth-submit" class="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 font-semibold text-white">Entrar com API Key</button>
+      <p class="cm-muted cm-modal-text">Informe a chave de API do painel (<code>COLAB_MANAGER_API_KEY</code>).</p>
+      <div id="auth-error" class="cm-inline-error hidden"></div>
+      <form id="auth-form" class="cm-form">
+        <label class="cm-field">
+          <span>Chave de API</span>
+          <input id="auth-api-key-input" type="password" autocomplete="current-password" placeholder="Cole a chave aqui" class="cm-input cm-mono" />
+        </label>
+        <div class="cm-modal-foot">
+          <button type="button" data-action="close-auth-modal" class="cm-btn cm-btn-ghost">Cancelar</button>
+          <button type="submit" id="btn-auth-submit" class="cm-btn cm-btn-primary">Entrar</button>
         </div>
       </form>
-      <div id="auth-google-section" class="hidden space-y-3 pt-1">
-        <div class="flex items-center gap-3 text-[11px] text-slate-500">
-          <div class="h-px flex-1 bg-slate-800"></div>
-          <span>ou</span>
-          <div class="h-px flex-1 bg-slate-800"></div>
-        </div>
-        <a id="btn-google-login" href="/api/auth/google/login"
-          class="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-white transition">
-          Entrar com Google
-        </a>
+      <div id="auth-google-section" class="cm-google hidden">
+        <div class="cm-or"><span>ou</span></div>
+        <a id="btn-google-login" href="/api/auth/google/login" class="cm-btn cm-btn-secondary cm-btn-block">Entrar com Google</a>
       </div>
     </div>
   </div>
 
-  <!-- Preset Form Modal -->
-  <div id="preset-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-5 space-y-4 shadow-2xl">
-      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-        <h3 id="preset-modal-title" class="text-base font-semibold text-white">Novo Preset</h3>
-        <button type="button" data-action="close-preset-modal" class="text-slate-400 hover:text-white text-sm">✕</button>
+  <!-- Ambiente (criar/editar) -->
+  <div id="preset-modal" class="cm-overlay hidden">
+    <div class="cm-modal" role="dialog" aria-modal="true" aria-labelledby="preset-modal-title">
+      <div class="cm-modal-head">
+        <h3 id="preset-modal-title">Novo ambiente</h3>
+        <button type="button" data-action="close-preset-modal" class="cm-icon-btn" aria-label="Fechar">✕</button>
       </div>
-      <div id="pf-form-error" class="hidden text-xs text-rose-200 bg-rose-950/70 border border-rose-700/70 rounded-lg px-3 py-2"></div>
-      <form id="preset-form" class="space-y-3 text-xs">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label for="pf-id" class="block text-slate-400 mb-1">ID (slug: a-z, A-Z, 0-9, -, _)</label>
-            <input id="pf-id" required placeholder="ex: ollama-l4-batch"
-              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 font-mono focus:outline-none focus:border-sky-500" />
-            <p id="pf-id-error" class="hidden text-[11px] text-rose-400 mt-1"></p>
-          </div>
-          <div>
-            <label for="pf-session" class="block text-slate-400 mb-1">Nome da sessão Colab</label>
-            <input id="pf-session" required value="ia"
-              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 font-mono focus:outline-none focus:border-sky-500" />
-          </div>
-        </div>
-        <div>
-          <label for="pf-name" class="block text-slate-400 mb-1">Nome de exibição</label>
-          <input id="pf-name" required placeholder="ex: Ollama L4 · Qwen3 Coder"
-            class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-sky-500" />
-        </div>
-        <div>
-          <label for="pf-description" class="block text-slate-400 mb-1">Descrição</label>
-          <input id="pf-description" placeholder="Para que serve este ambiente"
-            class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-sky-500" />
-        </div>
-        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          <div>
-            <label for="pf-gpu" class="block text-slate-400 mb-1">GPU</label>
-            <select id="pf-gpu" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-sky-500">
-              <option value="L4">L4 (24GB)</option>
-              <option value="T4">T4 (15GB)</option>
+      <div id="pf-form-error" class="cm-inline-error hidden"></div>
+      <form id="preset-form" class="cm-form">
+        <label class="cm-field">
+          <span>Nome</span>
+          <input id="pf-name" required placeholder="Ex.: Ollama L4 · Qwen3 Coder" class="cm-input" />
+        </label>
+        <div class="cm-form-row">
+          <label class="cm-field">
+            <span>GPU</span>
+            <select id="pf-gpu" class="cm-input">
+              <option value="L4">L4 · 24 GB</option>
+              <option value="T4">T4 · 15 GB</option>
               <option value="G4">G4</option>
               <option value="A100">A100</option>
               <option value="H100">H100</option>
-              <option value="none">CPU (none)</option>
+              <option value="none">Somente CPU</option>
             </select>
-          </div>
-          <div>
-            <label for="pf-local-port" class="block text-slate-400 mb-1">Porta local</label>
-            <input id="pf-local-port" type="number" min="0" max="65535" value="11434"
-              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
-          </div>
-          <div>
-            <label for="pf-remote-port" class="block text-slate-400 mb-1">Porta remota (VM)</label>
-            <input id="pf-remote-port" type="number" min="0" max="65535" value="11434"
-              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
-          </div>
-        </div>
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div>
-            <label for="pf-idle" class="block text-slate-400 mb-1">Auto-stop (min)</label>
-            <input id="pf-idle" type="number" min="0" value="30"
-              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
-          </div>
-          <div>
-            <label for="pf-keepalive-interval" class="block text-slate-400 mb-1">Keep-alive ping (min)</label>
-            <input id="pf-keepalive-interval" type="number" min="1" value="10"
-              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
-          </div>
-          <div>
-            <label for="pf-max-runtime" class="block text-slate-400 mb-1">Runtime máximo (min, 0=off)</label>
-            <input id="pf-max-runtime" type="number" min="0" value="0"
-              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
-          </div>
-          <div>
-            <label for="pf-ready-timeout" class="block text-slate-400 mb-1">Ready timeout (seg)</label>
-            <input id="pf-ready-timeout" type="number" min="1" value="420"
-              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
-          </div>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label for="pf-model" class="block text-slate-400 mb-1">Modelo Ollama (opcional)</label>
-            <input id="pf-model" placeholder="ex: qwen3-coder:30b"
-              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 font-mono focus:outline-none focus:border-sky-500" />
-          </div>
-          <div>
-            <label for="pf-ctx" class="block text-slate-400 mb-1">Contexto Ollama</label>
-            <input id="pf-ctx" type="number" min="2048" value="32768"
-              class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
-          </div>
-        </div>
-        <div class="flex flex-wrap items-center gap-6 pt-1">
-          <label class="flex items-center gap-2 text-slate-300 cursor-pointer">
-            <input id="pf-highmem" type="checkbox" class="rounded bg-slate-950 border-slate-700" /> High RAM
           </label>
-          <label class="flex items-center gap-2 text-slate-300 cursor-pointer">
-            <input id="pf-keepalive" type="checkbox" class="rounded bg-slate-950 border-slate-700" /> Keep-alive ativo por padrão
+          <label class="cm-field">
+            <span>Modelo Ollama <em>(opcional)</em></span>
+            <input id="pf-model" placeholder="qwen3-coder:30b" class="cm-input cm-mono" />
           </label>
         </div>
-        <div>
-          <label for="pf-script" class="block text-slate-400 mb-1">Bootstrap Script Bash (opcional)</label>
-          <textarea id="pf-script" rows="4" spellcheck="false" placeholder="Comandos extras rodados na VM ao subir"
-            class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-slate-200 font-mono focus:outline-none focus:border-sky-500"></textarea>
-        </div>
-        <div class="flex justify-end gap-2 pt-2 border-t border-slate-800">
-          <button type="button" data-action="close-preset-modal" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300">Cancelar</button>
-          <button type="submit" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-semibold text-white">Salvar Preset</button>
+        <label class="cm-field">
+          <span>Descrição <em>(opcional)</em></span>
+          <input id="pf-description" placeholder="Para que serve este ambiente" class="cm-input" />
+        </label>
+        <label class="cm-field">
+          <span>Identificador</span>
+          <input id="pf-id" required placeholder="gerado a partir do nome" class="cm-input cm-mono" />
+          <small id="pf-id-error" class="cm-field-error hidden"></small>
+        </label>
+
+        <details class="cm-adv">
+          <summary>Avançado</summary>
+          <div class="cm-adv-body">
+            <div class="cm-form-row">
+              <label class="cm-field"><span>Nome da sessão no Colab</span>
+                <input id="pf-session" required value="ia" class="cm-input cm-mono" /></label>
+              <label class="cm-field"><span>Contexto do modelo</span>
+                <input id="pf-ctx" type="number" min="2048" value="32768" class="cm-input" /></label>
+            </div>
+            <div class="cm-form-row">
+              <label class="cm-field"><span>Porta local</span>
+                <input id="pf-local-port" type="number" min="0" max="65535" value="11434" class="cm-input" /></label>
+              <label class="cm-field"><span>Porta na VM</span>
+                <input id="pf-remote-port" type="number" min="0" max="65535" value="11434" class="cm-input" /></label>
+            </div>
+            <div class="cm-form-row cm-form-row-4">
+              <label class="cm-field"><span>Auto-stop (min)</span>
+                <input id="pf-idle" type="number" min="0" value="30" class="cm-input" /></label>
+              <label class="cm-field"><span>Ping a cada (min)</span>
+                <input id="pf-keepalive-interval" type="number" min="1" value="10" class="cm-input" /></label>
+              <label class="cm-field"><span>Duração máx. (min)</span>
+                <input id="pf-max-runtime" type="number" min="0" value="0" class="cm-input" /></label>
+              <label class="cm-field"><span>Espera máx. (s)</span>
+                <input id="pf-ready-timeout" type="number" min="1" value="420" class="cm-input" /></label>
+            </div>
+            <div class="cm-checks">
+              <label class="cm-check"><input id="pf-highmem" type="checkbox" /><span>Mais memória RAM</span></label>
+              <label class="cm-check"><input id="pf-keepalive" type="checkbox" /><span>Manter ativo (keep-alive)</span></label>
+            </div>
+            <label class="cm-field">
+              <span>Script de preparo (bash) <em>(opcional)</em></span>
+              <textarea id="pf-script" rows="4" spellcheck="false" placeholder="Comandos extras executados na VM ao subir" class="cm-input cm-code-input"></textarea>
+            </label>
+          </div>
+        </details>
+
+        <div class="cm-modal-foot">
+          <button type="button" data-action="close-preset-modal" class="cm-btn cm-btn-ghost">Cancelar</button>
+          <button type="submit" class="cm-btn cm-btn-primary">Salvar</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- Terminal Modal -->
-  <div id="terminal-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
-    <div id="terminal-box" class="terminal-box bg-slate-900 border border-slate-700 rounded-xl w-full max-w-5xl h-[82vh] flex flex-col overflow-hidden shadow-2xl transition-all">
-      <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-950 border-b border-slate-800 shrink-0">
-        <div class="flex items-center gap-2.5">
-          <span id="terminal-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
-          <span id="terminal-title" class="text-sm font-mono font-semibold text-white">Terminal</span>
-          <span id="terminal-status" class="text-xs text-slate-400"></span>
+  <!-- Confirmação -->
+  <div id="confirm-modal" class="cm-overlay hidden">
+    <div class="cm-modal cm-modal-sm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+      <h3 id="confirm-title" class="cm-confirm-title">Confirmar</h3>
+      <p id="confirm-text" class="cm-muted cm-modal-text"></p>
+      <div class="cm-modal-foot">
+        <button type="button" id="confirm-cancel" class="cm-btn cm-btn-ghost">Cancelar</button>
+        <button type="button" id="confirm-ok" class="cm-btn cm-btn-primary">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Terminal -->
+  <div id="terminal-modal" class="cm-overlay cm-overlay-term hidden">
+    <div id="terminal-box" class="terminal-box cm-term" role="dialog" aria-modal="true" aria-label="Terminal">
+      <div class="cm-term-bar">
+        <div class="cm-term-title">
+          <span id="terminal-dot" class="term-dot" data-state="connecting"></span>
+          <span id="terminal-title" class="cm-mono">Terminal</span>
+          <span id="terminal-status" class="cm-muted"></span>
         </div>
-        <div class="flex items-center gap-1.5 flex-wrap">
-          <button type="button" data-action="reconnect-terminal" data-force="false"
-            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-slate-200 border border-slate-700">
-            Reconectar
-          </button>
-          <button type="button" data-action="reconnect-terminal" data-force="true" title="Força nova sessão ControlMaster se houver HTTP 429 ou socket preso"
-            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-amber-300 border border-slate-700">
-            Reconectar (--force)
-          </button>
-          <button type="button" id="btn-term-fs" data-action="toggle-terminal-fullscreen"
-            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-slate-300 border border-slate-700">
-            Maximizar
-          </button>
-          <button type="button" data-action="close-terminal"
-            class="px-2.5 py-1 rounded-lg bg-rose-600/80 hover:bg-rose-500 text-[11px] font-semibold text-white">
-            Fechar
-          </button>
+        <div class="cm-row">
+          <button type="button" data-action="reconnect-terminal" data-force="false" class="cm-btn cm-btn-ghost cm-btn-sm">Reconectar</button>
+          <button type="button" data-action="reconnect-terminal" data-force="true" title="Força uma nova conexão se houver erro 429 ou socket preso" class="cm-btn cm-btn-ghost cm-btn-sm">Forçar</button>
+          <button type="button" id="btn-term-fs" data-action="toggle-terminal-fullscreen" class="cm-btn cm-btn-ghost cm-btn-sm cm-desktop-only">Maximizar</button>
+          <button type="button" data-action="close-terminal" class="cm-btn cm-btn-secondary cm-btn-sm">Fechar</button>
         </div>
       </div>
-      <!-- Quick Commands Bar -->
-      <div class="flex items-center gap-1.5 px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 overflow-x-auto text-[11px] shrink-0">
-        <span class="text-slate-500 mr-1 shrink-0">Atalhos:</span>
-        <button type="button" data-action="quick-cmd" data-cmd="nvidia-smi" data-shortcut-scope="gpu" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">nvidia-smi</button>
-        <button type="button" data-action="quick-cmd" data-cmd="ollama ps" data-shortcut-scope="ollama" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">ollama ps</button>
-        <button type="button" data-action="quick-cmd" data-cmd="ollama list" data-shortcut-scope="ollama" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">ollama list</button>
-        <button type="button" data-action="quick-cmd" data-cmd="tail -n 40 /tmp/ollama.log" data-shortcut-scope="ollama" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">tail -n 40 /tmp/ollama.log</button>
-        <button type="button" data-action="quick-cmd" data-cmd="df -h /content" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">df -h /content</button>
-        <button type="button" data-action="quick-cmd" data-cmd="clear" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono shrink-0">clear</button>
-        <span class="ml-auto text-[10px] text-slate-500 hidden md:inline shrink-0">Ctrl+Shift+C / Ctrl+Shift+V</span>
+      <div class="cm-term-quick">
+        <button type="button" data-action="quick-cmd" data-cmd="nvidia-smi" data-shortcut-scope="gpu" class="cm-chip cm-mono">nvidia-smi</button>
+        <button type="button" data-action="quick-cmd" data-cmd="ollama ps" data-shortcut-scope="ollama" class="cm-chip cm-mono">ollama ps</button>
+        <button type="button" data-action="quick-cmd" data-cmd="ollama list" data-shortcut-scope="ollama" class="cm-chip cm-mono">ollama list</button>
+        <button type="button" data-action="quick-cmd" data-cmd="tail -n 40 /tmp/ollama.log" data-shortcut-scope="ollama" class="cm-chip cm-mono">ollama.log</button>
+        <button type="button" data-action="quick-cmd" data-cmd="df -h /content" class="cm-chip cm-mono">df -h</button>
+        <button type="button" data-action="quick-cmd" data-cmd="clear" class="cm-chip cm-mono">clear</button>
+        <span class="cm-term-hint cm-desktop-only">Ctrl+Shift+C / V para copiar e colar</span>
       </div>
-      <div id="terminal-container" class="flex-1 min-h-0 p-2 bg-[#0b1120] overflow-hidden"></div>
+      <div id="terminal-container" class="cm-term-body"></div>
     </div>
   </div>
 </body>

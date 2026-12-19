@@ -1,4 +1,4 @@
-// Session cards zero-flicker DOM reconciliation, 5-stage stepper, 1s timers, SSE, and session actions.
+// Session cards (zero-flicker DOM reconciliation), boot progress, 1s timers, SSE, header status, and session actions.
 
 import {
   state,
@@ -6,25 +6,25 @@ import {
   BOOT_STAGES,
   el,
   fmtDuration,
-  formatTimestamp,
+  fmtUnits,
+  fmtBalanceHours,
   showToast,
+  confirmDialog,
   setSseState,
   setText,
+  tweenText,
+  updateSegThumb,
 } from './state.js';
-import {
-  api,
-  openAuthModal,
-  updateAuthUI,
-  syncColabAuthBanner,
-} from './api.js';
+import { api, openAuthModal, updateAuthUI, syncColabAuthBanner } from './api.js';
 import { loadHistory } from './history.js';
+import { markRunningPresets } from './presets.js';
 
-function statusBadgeStyle(status) {
-  if (status === 'running') return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
-  if (status === 'starting') return 'bg-sky-500/20 text-sky-300 border-sky-500/40';
-  if (status === 'error') return 'bg-rose-500/20 text-rose-300 border-rose-500/40';
-  return 'bg-amber-500/20 text-amber-300 border-amber-500/40';
-}
+const STATUS_LABEL = {
+  running: 'Em execução',
+  starting: 'Iniciando',
+  error: 'Falhou',
+  stopping: 'Encerrando',
+};
 
 function computeStepStates(session) {
   const status = session.status || 'starting';
@@ -35,33 +35,30 @@ function computeStepStates(session) {
     const failId = failedStage || (stage !== 'error' ? stage : 'provisioning');
     const idx = BOOT_STAGES.findIndex((st) => st.id === failId);
     const failIdx = idx >= 0 ? idx : 0;
-    return BOOT_STAGES.map((_, i) => {
-      if (i < failIdx) return 'done';
-      if (i === failIdx) return 'error';
-      return 'pending';
-    });
+    return BOOT_STAGES.map((_, i) => (i < failIdx ? 'done' : i === failIdx ? 'error' : 'pending'));
   }
-
-  if (status === 'running' || stage === 'ready') {
-    return BOOT_STAGES.map(() => 'done');
-  }
+  if (status === 'running' || stage === 'ready') return BOOT_STAGES.map(() => 'done');
 
   const curIdx = BOOT_STAGES.findIndex((st) => st.id === stage);
   const activeIdx = curIdx >= 0 ? curIdx : 0;
-  return BOOT_STAGES.map((_, i) => {
-    if (i < activeIdx) return 'done';
-    if (i === activeIdx) return 'active';
-    return 'pending';
-  });
+  return BOOT_STAGES.map((_, i) => (i < activeIdx ? 'done' : i === activeIdx ? 'active' : 'pending'));
+}
+
+function setHidden(node, hidden) {
+  if (node) node.classList.toggle('hidden', hidden);
+}
+
+function setIfChanged(node, text) {
+  if (node && node.textContent !== text) node.textContent = text;
+}
+
+function role(card, name) {
+  return card.querySelector(`[data-role="${name}"]`);
 }
 
 function syncIdleSelect(selectEl, session) {
   if (!selectEl) return;
-  if (selectEl.disabled) {
-    selectEl.disabled = false;
-  }
-
-  // Never overwrite a select while the user is actively interacting with it
+  selectEl.disabled = false;
   if (document.activeElement === selectEl) return;
 
   const targetVal = Number(session.idle_timeout_min ?? 0);
@@ -70,7 +67,6 @@ function syncIdleSelect(selectEl, session) {
     opts.push(targetVal);
     opts.sort((a, b) => a - b);
   }
-
   const key = opts.join(',');
   if (selectEl.dataset.optsKey !== key) {
     selectEl.dataset.optsKey = key;
@@ -78,356 +74,317 @@ function syncIdleSelect(selectEl, session) {
       ...opts.map((m) => {
         const opt = document.createElement('option');
         opt.value = String(m);
-        opt.textContent = m === 0 ? 'Auto-stop: Off' : `Auto-stop: ${m}m`;
+        opt.textContent = m === 0 ? 'Nunca' : `${m} min`;
         return opt;
       })
     );
   }
-
   const strVal = String(targetVal);
-  if (selectEl.value !== strVal) {
-    selectEl.value = strVal;
-  }
+  if (selectEl.value !== strVal) selectEl.value = strVal;
+}
+
+function stat(labelText, roleName, tone) {
+  const wrap = el('div', 'cm-stat');
+  wrap.dataset.statRole = roleName;
+  const value = el('div', 'cm-stat-v', '--');
+  value.dataset.role = roleName;
+  if (tone) value.dataset.tone = tone;
+  wrap.append(el('span', 'cm-stat-l', labelText), value);
+  return wrap;
 }
 
 function createManagedCard(s) {
   const card = document.createElement('article');
-  card.className = 'bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3';
+  card.className = 'cm-session';
   card.dataset.cardKey = `managed:${s.session_name}`;
   card.dataset.session = s.session_name;
 
-  const topRow = el('div', 'flex flex-wrap items-start justify-between gap-3');
-  const leftCol = el('div', 'space-y-1.5 min-w-0');
+  // Title + state
+  const top = el('div', 'cm-session-top');
+  const titleCol = el('div', 'cm-session-title');
+  const name = el('h3', 'cm-session-name');
+  name.dataset.role = 'preset-name';
+  const meta = el('div', 'cm-meta');
+  const stateEl = el('span', 'cm-state');
+  stateEl.dataset.role = 'state-label';
+  const gpu = el('span', 'cm-gpu');
+  gpu.dataset.role = 'gpu-chip';
+  meta.append(stateEl, gpu);
+  titleCol.append(name, meta);
+  top.append(titleCol);
 
-  const chipsRow = el('div', 'flex items-center gap-2 flex-wrap');
-  const presetNameEl = el('span', 'font-semibold text-white text-sm');
-  presetNameEl.dataset.role = 'preset-name';
-  const statusBadgeEl = el('span', 'px-2 py-0.5 text-[11px] rounded-full border');
-  statusBadgeEl.dataset.role = 'status-badge';
-  const sessionChipEl = el('span', 'px-2 py-0.5 text-[11px] rounded bg-slate-800 text-slate-300 font-mono');
-  sessionChipEl.dataset.role = 'session-chip';
-  const gpuChipEl = el('span', 'px-2 py-0.5 text-[11px] rounded bg-slate-800 text-sky-300');
-  gpuChipEl.dataset.role = 'gpu-chip';
+  // Endpoint (primary thing to use)
+  const endpoint = el('div', 'cm-endpoint hidden');
+  endpoint.dataset.role = 'endpoint-row';
+  const endpointCode = el('code');
+  endpointCode.dataset.role = 'endpoint-text';
+  const copyBtn = el('button', 'cm-btn cm-btn-primary cm-btn-sm', 'Copiar');
+  copyBtn.type = 'button';
+  copyBtn.dataset.action = 'copy-endpoint';
+  copyBtn.dataset.role = 'endpoint-btn';
+  copyBtn.title = 'Copiar o endereço da API (compatível com OpenAI)';
+  endpoint.append(endpointCode, copyBtn);
 
-  const endpointBtn = el(
-    'button',
-    'hidden px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 font-mono text-[11px] border border-slate-700 tabular-nums'
-  );
-  endpointBtn.type = 'button';
-  endpointBtn.dataset.role = 'endpoint-btn';
-  endpointBtn.dataset.action = 'copy-endpoint';
-  endpointBtn.title = 'Clique para copiar endpoint';
-
-  chipsRow.append(presetNameEl, statusBadgeEl, sessionChipEl, gpuChipEl, endpointBtn);
-
-  const stepperEl = el('div', 'boot-stepper');
-  stepperEl.dataset.role = 'stepper';
-  BOOT_STAGES.forEach((st, i) => {
-    if (i > 0) stepperEl.appendChild(el('span', 'boot-sep', '→'));
-    const step = el('span', 'boot-step', st.label);
-    step.dataset.stepId = st.id;
-    step.dataset.state = 'pending';
-    stepperEl.appendChild(step);
+  // Boot progress
+  const progress = el('div', 'cm-progress hidden');
+  progress.dataset.role = 'progress';
+  const pLabel = el('div', 'cm-progress-label');
+  const pStage = el('strong');
+  pStage.dataset.role = 'stage-label';
+  const pCount = el('span');
+  pCount.dataset.role = 'stage-count';
+  pLabel.append(pStage, pCount);
+  const track = el('div', 'cm-progress-track');
+  track.dataset.role = 'stepper';
+  BOOT_STAGES.slice(0, -1).forEach((st) => {
+    const seg = el('span', 'cm-seg-step');
+    seg.dataset.stepId = st.id;
+    seg.dataset.state = 'pending';
+    track.appendChild(seg);
   });
+  progress.append(pLabel, track);
 
-  const metricsRow = el('div', 'text-xs text-slate-400 flex flex-wrap gap-x-4 gap-y-1 pt-0.5 tabular-nums');
-
-  const elapsedWrap = el('span', '', 'Tempo: ');
-  const elapsedStrong = el('strong', 'text-slate-200', '--');
-  elapsedStrong.dataset.role = 'live-elapsed';
-  elapsedWrap.appendChild(elapsedStrong);
-
-  const rateWrap = el('span', '', 'Taxa: ');
-  const rateStrong = el('strong', 'text-amber-300', '--');
-  rateStrong.dataset.role = 'rate';
-  rateWrap.appendChild(rateStrong);
-
-  const unitsWrap = el('span', '', 'Gasto est.: ');
-  const unitsStrong = el('strong', 'text-purple-300', '--');
-  unitsStrong.dataset.role = 'live-units';
-  unitsWrap.appendChild(unitsStrong);
-
-  const liveIdleSpan = el('span');
-  liveIdleSpan.dataset.role = 'live-idle';
-
-  const liveMaxRtSpan = el('span', 'hidden');
-  liveMaxRtSpan.dataset.role = 'live-max-runtime';
-
-  const startedBySpan = el('span', 'hidden text-slate-500');
-  startedBySpan.dataset.role = 'started-by';
-
-  metricsRow.append(elapsedWrap, rateWrap, unitsWrap, liveIdleSpan, liveMaxRtSpan, startedBySpan);
-  leftCol.append(chipsRow, stepperEl, metricsRow);
-
-  const controlsCol = el('div', 'flex flex-wrap items-center gap-2');
-
-  const retryBtn = el(
-    'button',
-    'hidden px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white transition',
-    'Tentar novamente'
+  // Stats
+  const stats = el('div', 'cm-stats hidden');
+  stats.dataset.role = 'stats';
+  stats.append(
+    stat('Tempo ligada', 'live-elapsed'),
+    stat('Consumo até agora', 'live-units'),
+    stat('Auto-stop em', 'live-idle'),
+    stat('Tempo máximo', 'live-max-runtime')
   );
+
+  // Error
+  const errorBox = el('div', 'cm-error-box hidden');
+  errorBox.dataset.role = 'error-box';
+  const errTitle = el('strong');
+  errTitle.dataset.role = 'error-hint';
+  const errRaw = el('span');
+  errRaw.dataset.role = 'error-raw';
+  errorBox.append(errTitle, errRaw);
+
+  // Actions
+  const actions = el('div', 'cm-actions');
+  const retryBtn = el('button', 'cm-btn cm-btn-primary hidden', 'Tentar novamente');
   retryBtn.type = 'button';
   retryBtn.dataset.role = 'retry-btn';
   retryBtn.dataset.action = 'retry-preset';
-
-  const termBtn = el(
-    'button',
-    'hidden px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition',
-    'Terminal'
-  );
+  const termBtn = el('button', 'cm-btn cm-btn-secondary hidden', 'Abrir terminal');
   termBtn.type = 'button';
   termBtn.dataset.role = 'terminal-btn';
   termBtn.dataset.action = 'open-terminal';
   termBtn.dataset.session = s.session_name;
-
-  const idleSelect = el(
-    'select',
-    'bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-slate-300 disabled:opacity-40'
-  );
-  idleSelect.dataset.role = 'idle-select';
-  idleSelect.dataset.action = 'change-idle-timeout';
-  idleSelect.dataset.session = s.session_name;
-  idleSelect.setAttribute('aria-label', 'Auto-stop por inatividade');
-
-  const kaBtn = el('button', 'px-3 py-1.5 rounded-lg text-xs font-medium border transition');
-  kaBtn.type = 'button';
-  kaBtn.dataset.role = 'keepalive-btn';
-  kaBtn.dataset.action = 'toggle-keepalive';
-  kaBtn.dataset.session = s.session_name;
-
-  const stopBtn = el(
-    'button',
-    'px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white transition',
-    'Encerrar'
-  );
+  const spacer = el('span', 'cm-spacer');
+  const stopBtn = el('button', 'cm-btn cm-btn-danger', 'Encerrar');
   stopBtn.type = 'button';
   stopBtn.dataset.role = 'stop-btn';
   stopBtn.dataset.action = 'stop-session';
   stopBtn.dataset.session = s.session_name;
+  actions.append(retryBtn, termBtn, spacer, stopBtn);
 
-  controlsCol.append(retryBtn, termBtn, idleSelect, kaBtn, stopBtn);
-  topRow.append(leftCol, controlsCol);
+  // Details: settings + logs
+  const details = el('details', 'cm-details');
+  details.dataset.role = 'details';
+  details.append(el('summary', '', 'Ajustes e registro'));
+  const body = el('div', 'cm-details-body');
+  const controls = el('div', 'cm-controls');
+  controls.dataset.role = 'controls';
 
-  const errorBox = el('div', 'hidden text-xs text-rose-300 bg-rose-950/60 border border-rose-800 rounded-lg p-2.5');
-  errorBox.dataset.role = 'error-box';
+  const idleLabel = el('label');
+  idleLabel.append('Desligar após inatividade');
+  const idleSelect = el('select', 'cm-input cm-input-sm');
+  idleSelect.dataset.role = 'idle-select';
+  idleSelect.dataset.action = 'change-idle-timeout';
+  idleSelect.dataset.session = s.session_name;
+  idleSelect.setAttribute('aria-label', 'Auto-stop por inatividade');
+  idleLabel.appendChild(idleSelect);
 
-  const logsPre = el(
-    'pre',
-    'bg-slate-950 border border-slate-800/90 rounded-lg p-3 text-[11px] font-mono text-slate-400 overflow-x-auto overflow-y-auto max-h-44 leading-relaxed'
-  );
-  logsPre.dataset.role = 'logs';
+  const kaLabel = el('label');
+  kaLabel.append('Manter ativa');
+  const kaSwitch = el('button', 'cm-switch');
+  kaSwitch.type = 'button';
+  kaSwitch.setAttribute('role', 'switch');
+  kaSwitch.dataset.role = 'keepalive-btn';
+  kaSwitch.dataset.action = 'toggle-keepalive';
+  kaSwitch.dataset.session = s.session_name;
+  kaSwitch.title = 'Envia pings periódicos para o Colab não desligar a VM';
+  kaLabel.appendChild(kaSwitch);
 
-  card.append(topRow, errorBox, logsPre);
+  const touchBtn = el('button', 'cm-btn cm-btn-ghost cm-btn-sm', 'Zerar inatividade');
+  touchBtn.type = 'button';
+  touchBtn.dataset.action = 'touch-session';
+  touchBtn.dataset.session = s.session_name;
+
+  controls.append(idleLabel, kaLabel, touchBtn);
+
+  const logs = el('pre', 'cm-logs');
+  logs.dataset.role = 'logs';
+  body.append(controls, logs);
+  details.appendChild(body);
+
+  card.append(top, errorBox, endpoint, progress, stats, actions, details);
   updateManagedCard(card, s);
   return card;
 }
 
 function updateManagedCard(card, s) {
   const isError = s.status === 'error';
+  const isRunning = s.status === 'running';
+  const isStarting = !isError && !isRunning;
 
-  const nameEl = card.querySelector('[data-role="preset-name"]');
-  const nextTitle = s.preset_name || s.session_name;
-  if (nameEl && nameEl.textContent !== nextTitle) nameEl.textContent = nextTitle;
+  if (card.dataset.status !== s.status) card.dataset.status = s.status;
+  setIfChanged(role(card, 'preset-name'), s.preset_name || s.session_name);
 
-  const badgeEl = card.querySelector('[data-role="status-badge"]');
-  if (badgeEl) {
-    const nextBadgeClass = `px-2 py-0.5 text-[11px] rounded-full border ${statusBadgeStyle(s.status)}`;
-    if (badgeEl.className !== nextBadgeClass) badgeEl.className = nextBadgeClass;
-    if (badgeEl.textContent !== s.status) badgeEl.textContent = s.status;
+  const stateEl = role(card, 'state-label');
+  if (stateEl) {
+    if (stateEl.dataset.state !== s.status) stateEl.dataset.state = s.status;
+    setIfChanged(stateEl, STATUS_LABEL[s.status] || s.status);
+  }
+  const gpuEl = role(card, 'gpu-chip');
+  if (gpuEl) {
+    const g = s.gpu && s.gpu !== 'none' ? s.gpu : 'CPU';
+    setIfChanged(gpuEl, g);
   }
 
-  const sessEl = card.querySelector('[data-role="session-chip"]');
-  if (sessEl && sessEl.textContent !== s.session_name) sessEl.textContent = s.session_name;
-
-  const gpuEl = card.querySelector('[data-role="gpu-chip"]');
-  if (gpuEl && gpuEl.textContent !== (s.gpu || '')) gpuEl.textContent = s.gpu || '';
-
-  const endpointEl = card.querySelector('[data-role="endpoint-btn"]');
-  if (endpointEl) {
-    const endpointUrl = s.openai_base_url || s.ollama_base_url || '';
-    if (endpointUrl) {
-      endpointEl.classList.remove('hidden');
-      endpointEl.dataset.endpoint = endpointUrl;
-      const label = `${endpointUrl} ⧉`;
-      if (endpointEl.textContent !== label) endpointEl.textContent = label;
-    } else {
-      endpointEl.classList.add('hidden');
+  // Endpoint
+  const endpointUrl = s.openai_base_url || s.ollama_base_url || '';
+  const endpointRow = role(card, 'endpoint-row');
+  if (endpointRow) {
+    const show = isRunning && Boolean(endpointUrl);
+    setHidden(endpointRow, !show);
+    if (show) {
+      setIfChanged(role(card, 'endpoint-text'), endpointUrl);
+      role(card, 'endpoint-btn').dataset.endpoint = endpointUrl;
     }
   }
 
-  const stepperEl = card.querySelector('[data-role="stepper"]');
-  if (stepperEl) {
+  // Progress (only while starting)
+  const progress = role(card, 'progress');
+  setHidden(progress, !isStarting);
+  if (isStarting) {
     const states = computeStepStates(s);
-    const stepNodes = stepperEl.querySelectorAll('.boot-step');
-    stepNodes.forEach((node, idx) => {
-      const nextState = states[idx] || 'pending';
-      if (node.dataset.state !== nextState) {
-        node.dataset.state = nextState;
-      }
+    card.querySelectorAll('.cm-seg-step').forEach((node, idx) => {
+      const next = states[idx] || 'pending';
+      if (node.dataset.state !== next) node.dataset.state = next;
     });
+    const activeIdx = Math.max(0, states.findIndex((x) => x === 'active'));
+    setIfChanged(role(card, 'stage-label'), BOOT_STAGES[activeIdx]?.label || 'Iniciando');
+    setIfChanged(role(card, 'stage-count'), `Etapa ${activeIdx + 1} de ${BOOT_STAGES.length - 1}`);
   }
 
-  const rateEl = card.querySelector('[data-role="rate"]');
-  if (rateEl) {
-    const rateText = `${Number(s.rate_per_hour || 0).toFixed(2)}/hr`;
-    if (rateEl.textContent !== rateText) rateEl.textContent = rateText;
-  }
+  // Stats (only while running)
+  setHidden(role(card, 'stats'), !isRunning);
 
-  const startedByEl = card.querySelector('[data-role="started-by"]');
-  if (startedByEl) {
-    const startedBy = String(s.started_by || '').trim();
-    if (startedBy) {
-      startedByEl.classList.remove('hidden');
-      const nextText = `por: ${startedBy}`;
-      if (startedByEl.textContent !== nextText) startedByEl.textContent = nextText;
-    } else {
-      startedByEl.classList.add('hidden');
-      if (startedByEl.textContent) startedByEl.textContent = '';
+  // Error
+  const errBox = role(card, 'error-box');
+  if (errBox) {
+    const show = isError && Boolean(s.error_message || s.error_hint);
+    setHidden(errBox, !show);
+    if (show) {
+      setIfChanged(role(card, 'error-hint'), s.error_hint || 'Não foi possível iniciar.');
+      setIfChanged(role(card, 'error-raw'), s.error_message || '');
     }
   }
 
-  const retryBtn = card.querySelector('[data-role="retry-btn"]');
+  // Actions
+  const retryBtn = role(card, 'retry-btn');
   if (retryBtn) {
     const showRetry = isError && Boolean(s.preset_id);
-    retryBtn.classList.toggle('hidden', !showRetry);
+    setHidden(retryBtn, !showRetry);
     retryBtn.dataset.presetId = s.preset_id || '';
-    const isStarting = Boolean(s.preset_id && state.pendingStarts.has(s.preset_id));
-    retryBtn.disabled = isStarting;
-    const retryText = isStarting ? 'Iniciando...' : 'Tentar novamente';
-    if (retryBtn.textContent !== retryText) retryBtn.textContent = retryText;
+    const starting = Boolean(s.preset_id && state.pendingStarts.has(s.preset_id));
+    retryBtn.disabled = starting;
+    setIfChanged(retryBtn, starting ? 'Iniciando...' : 'Tentar novamente');
   }
+  setHidden(role(card, 'terminal-btn'), !isRunning);
 
-  const termBtn = card.querySelector('[data-role="terminal-btn"]');
-  if (termBtn) {
-    termBtn.classList.toggle('hidden', s.status !== 'running');
-  }
-
-  const idleSelect = card.querySelector('[data-role="idle-select"]');
-  if (idleSelect) {
-    idleSelect.classList.toggle('hidden', isError);
-    if (!isError) {
-      syncIdleSelect(idleSelect, s);
-    }
-  }
-
-  const kaBtn = card.querySelector('[data-role="keepalive-btn"]');
-  if (kaBtn) {
-    kaBtn.classList.toggle('hidden', isError);
-    if (!isError) {
-      const enabled = Boolean(s.keep_alive);
-      kaBtn.dataset.enabled = enabled ? 'true' : 'false';
-      const nextText = enabled ? 'Keep-Alive: ON' : 'Keep-Alive: OFF';
-      if (kaBtn.textContent !== nextText) kaBtn.textContent = nextText;
-      const nextCls = `px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
-        enabled
-          ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300'
-          : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
-      }`;
-      if (kaBtn.className !== nextCls) kaBtn.className = nextCls;
-    }
-  }
-
-  const stopBtn = card.querySelector('[data-role="stop-btn"]');
+  const stopBtn = role(card, 'stop-btn');
   if (stopBtn) {
-    const isStopping = state.pendingStops.has(s.session_name);
-    stopBtn.disabled = isStopping;
-    const stopText = isStopping ? 'Encerrando...' : 'Encerrar';
-    if (stopBtn.textContent !== stopText) stopBtn.textContent = stopText;
+    const stopping = state.pendingStops.has(s.session_name);
+    stopBtn.disabled = stopping;
+    setIfChanged(stopBtn, stopping ? 'Encerrando...' : isError ? 'Remover' : 'Encerrar');
   }
 
-  const errBox = card.querySelector('[data-role="error-box"]');
-  if (errBox) {
-    if (s.error_message) {
-      errBox.classList.remove('hidden');
-      if (errBox.textContent !== s.error_message) errBox.textContent = s.error_message;
-    } else {
-      errBox.classList.add('hidden');
-      if (errBox.textContent) errBox.textContent = '';
-    }
+  // Settings
+  setHidden(role(card, 'controls'), isError);
+  const idleSelect = role(card, 'idle-select');
+  if (idleSelect && !isError) syncIdleSelect(idleSelect, s);
+  const kaBtn = role(card, 'keepalive-btn');
+  if (kaBtn && !isError) {
+    const enabled = Boolean(s.keep_alive);
+    kaBtn.dataset.enabled = enabled ? 'true' : 'false';
+    kaBtn.setAttribute('aria-checked', enabled ? 'true' : 'false');
   }
 
-  const logsEl = card.querySelector('[data-role="logs"]');
+  // Logs
+  const logsEl = role(card, 'logs');
   if (logsEl) {
-    const nextText = (s.logs || []).join('\n') || 'Aguardando logs...';
+    const nextText = (s.logs || []).join('\n') || 'Aguardando registros...';
     const sel = window.getSelection();
-    const hasSelectionInLogs = Boolean(sel && !sel.isCollapsed && logsEl.contains(sel.anchorNode));
-    if (!hasSelectionInLogs && logsEl.textContent !== nextText) {
+    const hasSelection = Boolean(sel && !sel.isCollapsed && logsEl.contains(sel.anchorNode));
+    if (!hasSelection && logsEl.textContent !== nextText) {
       const atBottom = logsEl.scrollHeight - logsEl.scrollTop - logsEl.clientHeight < 30;
-      const prevScrollTop = logsEl.scrollTop;
+      const prev = logsEl.scrollTop;
       logsEl.textContent = nextText;
-      if (atBottom) {
-        logsEl.scrollTop = logsEl.scrollHeight;
-      } else {
-        logsEl.scrollTop = prevScrollTop;
-      }
+      logsEl.scrollTop = atBottom ? logsEl.scrollHeight : prev;
     }
   }
 }
 
 function createUnmanagedCard(r) {
   const card = document.createElement('article');
-  card.className = 'bg-slate-900/70 border border-amber-800/40 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3';
+  card.className = 'cm-session';
   card.dataset.cardKey = `unmanaged:${r.session_name}`;
+  card.dataset.status = 'running';
 
-  const left = el('div');
-  const top = el('div', 'flex items-center gap-2 flex-wrap');
-  const titleEl = el('span', 'font-semibold text-amber-200 text-sm');
-  titleEl.dataset.role = 'title';
-  const hwEl = el('span', 'px-2 py-0.5 text-[11px] rounded bg-slate-800 text-slate-300');
-  hwEl.dataset.role = 'hardware';
-  const stEl = el('span', 'px-2 py-0.5 text-[11px] rounded bg-slate-800 text-slate-400');
-  stEl.dataset.role = 'status';
-  top.append(titleEl, hwEl, stEl);
-  left.append(
-    top,
-    el('div', 'text-xs text-slate-400 mt-0.5', 'Iniciada fora do painel atual. Você pode abrir o terminal ou encerrar.')
-  );
+  const top = el('div', 'cm-session-top');
+  const col = el('div', 'cm-session-title');
+  const title = el('h3', 'cm-session-name');
+  title.dataset.role = 'title';
+  const meta = el('div', 'cm-meta');
+  const st = el('span', 'cm-state');
+  st.dataset.state = 'running';
+  st.dataset.role = 'status';
+  const hw = el('span', 'cm-gpu');
+  hw.dataset.role = 'hardware';
+  meta.append(st, hw, el('span', '', 'Iniciada fora do painel'));
+  col.append(title, meta);
+  top.appendChild(col);
 
-  const actions = el('div', 'flex items-center gap-2');
-  const termBtn = el(
-    'button',
-    'px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white',
-    'Terminal'
-  );
+  const actions = el('div', 'cm-actions');
+  const termBtn = el('button', 'cm-btn cm-btn-secondary', 'Abrir terminal');
   termBtn.type = 'button';
   termBtn.dataset.action = 'open-terminal';
   termBtn.dataset.session = r.session_name;
-
-  const stopBtn = el(
-    'button',
-    'px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white',
-    'Encerrar'
-  );
+  const stopBtn = el('button', 'cm-btn cm-btn-danger', 'Encerrar');
   stopBtn.type = 'button';
   stopBtn.dataset.role = 'stop-btn';
   stopBtn.dataset.action = 'stop-session';
   stopBtn.dataset.session = r.session_name;
+  actions.append(termBtn, el('span', 'cm-spacer'), stopBtn);
 
-  actions.append(termBtn, stopBtn);
-  card.append(left, actions);
-
+  card.append(top, actions);
   updateUnmanagedCard(card, r);
   return card;
 }
 
 function updateUnmanagedCard(card, r) {
-  const titleEl = card.querySelector('[data-role="title"]');
-  const titleText = `Sessão Externa: ${r.session_name}`;
-  if (titleEl && titleEl.textContent !== titleText) titleEl.textContent = titleText;
-
-  const hwEl = card.querySelector('[data-role="hardware"]');
-  if (hwEl && hwEl.textContent !== (r.hardware || '')) hwEl.textContent = r.hardware || '';
-
-  const stEl = card.querySelector('[data-role="status"]');
-  if (stEl && stEl.textContent !== (r.status || '')) stEl.textContent = r.status || '';
-
-  const stopBtn = card.querySelector('[data-role="stop-btn"]');
+  setIfChanged(role(card, 'title'), r.session_name);
+  setIfChanged(role(card, 'hardware'), r.hardware || '');
+  setIfChanged(role(card, 'status'), STATUS_LABEL[r.status] || r.status || 'Em execução');
+  const stopBtn = role(card, 'stop-btn');
   if (stopBtn) {
-    const isStopping = state.pendingStops.has(r.session_name);
-    stopBtn.disabled = isStopping;
-    const stopText = isStopping ? 'Encerrando...' : 'Encerrar';
-    if (stopBtn.textContent !== stopText) stopBtn.textContent = stopText;
+    const stopping = state.pendingStops.has(r.session_name);
+    stopBtn.disabled = stopping;
+    setIfChanged(stopBtn, stopping ? 'Encerrando...' : 'Encerrar');
   }
+}
+
+function buildEmptyState() {
+  const empty = el('div', 'cm-empty');
+  empty.dataset.emptyState = 'true';
+  empty.append(el('strong', '', 'Nenhuma sessão rodando'), el('span', '', 'Escolha um ambiente abaixo para começar.'));
+  return empty;
 }
 
 /** Reconcile managed and unmanaged session cards in place without flickering. */
@@ -435,54 +392,33 @@ export function reconcileSessions(managed, unmanaged) {
   const container = document.getElementById('active-sessions');
   if (!container) return;
 
-  const desiredEntries = [
+  const desired = [
     ...managed.map((s) => ({ key: `managed:${s.session_name}`, type: 'managed', data: s })),
     ...unmanaged.map((r) => ({ key: `unmanaged:${r.session_name}`, type: 'unmanaged', data: r })),
   ];
 
-  if (desiredEntries.length === 0) {
-    if (!container.querySelector('[data-empty-state="true"]')) {
-      const empty = el(
-        'div',
-        'text-xs text-slate-500 bg-slate-900/50 border border-slate-800/80 rounded-xl p-5 text-center'
-      );
-      empty.dataset.emptyState = 'true';
-      empty.append('Nenhuma sessão ativa no momento (consumo ');
-      empty.appendChild(el('strong', 'text-emerald-400 tabular-nums', '0.00/hr'));
-      empty.append('). Inicie um preset abaixo.');
-      container.replaceChildren(empty);
-    }
+  if (desired.length === 0) {
+    if (!container.querySelector('[data-empty-state="true"]')) container.replaceChildren(buildEmptyState());
     return;
   }
+  container.querySelector('[data-empty-state="true"]')?.remove();
 
-  const emptyEl = container.querySelector('[data-empty-state="true"]');
-  if (emptyEl) emptyEl.remove();
-
-  const desiredKeys = new Set(desiredEntries.map((e) => e.key));
-  const existingByKey = new Map();
+  const desiredKeys = new Set(desired.map((e) => e.key));
+  const existing = new Map();
   for (const child of Array.from(container.children)) {
     const key = child.dataset.cardKey;
-    if (!key || !desiredKeys.has(key)) {
-      child.remove();
-    } else {
-      existingByKey.set(key, child);
-    }
+    if (!key || !desiredKeys.has(key)) child.remove();
+    else existing.set(key, child);
   }
 
-  desiredEntries.forEach((entry, idx) => {
-    let card = existingByKey.get(entry.key);
-    if (!card) {
-      card = entry.type === 'managed' ? createManagedCard(entry.data) : createUnmanagedCard(entry.data);
-    } else if (entry.type === 'managed') {
-      updateManagedCard(card, entry.data);
-    } else {
-      updateUnmanagedCard(card, entry.data);
-    }
+  desired.forEach((entry, idx) => {
+    let card = existing.get(entry.key);
+    if (!card) card = entry.type === 'managed' ? createManagedCard(entry.data) : createUnmanagedCard(entry.data);
+    else if (entry.type === 'managed') updateManagedCard(card, entry.data);
+    else updateUnmanagedCard(card, entry.data);
 
-    const currentAtIdx = container.children[idx];
-    if (currentAtIdx !== card) {
-      container.insertBefore(card, currentAtIdx || null);
-    }
+    const at = container.children[idx];
+    if (at !== card) container.insertBefore(card, at || null);
   });
 }
 
@@ -492,86 +428,53 @@ export function tickLiveTimers() {
   const container = document.getElementById('active-sessions');
   if (!container) return;
 
-  const cardsBySession = new Map();
-  for (const child of container.children) {
-    if (child.dataset.session) {
-      cardsBySession.set(child.dataset.session, child);
-    }
-  }
+  const cards = new Map();
+  for (const child of container.children) if (child.dataset.session) cards.set(child.dataset.session, child);
 
   const now = Date.now() / 1000;
   for (const s of state.latestOverview.managed_sessions || []) {
-    const card = cardsBySession.get(s.session_name);
-    if (!card) continue;
+    const card = cards.get(s.session_name);
+    if (!card || s.status !== 'running') continue;
 
     const elapsed = Math.max(0, now - (s.started_at || now));
     const estUnits = (elapsed / 3600) * (s.rate_per_hour || 0);
 
-    const elElapsed = card.querySelector('[data-role="live-elapsed"]');
-    if (elElapsed) elElapsed.textContent = fmtDuration(elapsed);
+    setIfChanged(role(card, 'live-elapsed'), fmtDuration(elapsed));
 
-    const elUnits = card.querySelector('[data-role="live-units"]');
-    if (elUnits) elUnits.textContent = `${estUnits.toFixed(3)} u`;
-
-    const elIdle = card.querySelector('[data-role="live-idle"]');
-    if (elIdle) {
-      if (s.status === 'error') {
-        elIdle.classList.add('hidden');
-      } else {
-        elIdle.classList.remove('hidden');
-        const hasIdleCountdown = s.status === 'running' && s.idle_timeout_min > 0;
-        const kaInterval = Number(s.keep_alive_interval_min || 10);
-        const kaLabel = s.keep_alive ? `Keep-alive ON (${kaInterval}m)` : '';
-
-        if (hasIdleCountdown) {
-          const idleSec = Math.max(0, now - (s.last_activity_at || now));
-          const rem = Math.max(0, s.idle_timeout_min * 60 - idleSec);
-          const durText = fmtDuration(rem);
-          const renderKey = `idle:${durText}|ka:${kaLabel}`;
-          if (elIdle.dataset.renderKey !== renderKey) {
-            elIdle.dataset.renderKey = renderKey;
-            const nodes = [];
-            const idleSpan = el('span', 'text-amber-300', 'Auto-stop em ');
-            idleSpan.appendChild(el('strong', '', durText));
-            nodes.push(idleSpan);
-            if (kaLabel) {
-              nodes.push(el('span', 'text-slate-500', ' · '));
-              nodes.push(el('span', 'text-emerald-400 font-medium', kaLabel));
-            }
-            elIdle.replaceChildren(...nodes);
-          }
-        } else if (s.keep_alive) {
-          const idleOffText = s.idle_timeout_min === 0 ? 'Auto-stop off · ' : '';
-          const renderKey = `idle-off:${idleOffText}|ka:${kaLabel}`;
-          if (elIdle.dataset.renderKey !== renderKey) {
-            elIdle.dataset.renderKey = renderKey;
-            const nodes = [];
-            if (idleOffText) {
-              nodes.push(el('span', 'text-slate-500', idleOffText));
-            }
-            nodes.push(el('span', 'text-emerald-400 font-medium', kaLabel));
-            elIdle.replaceChildren(...nodes);
-          }
-        } else if (elIdle.dataset.renderKey !== 'off') {
-          elIdle.dataset.renderKey = 'off';
-          elIdle.replaceChildren(el('span', 'text-slate-500', 'Auto-stop off'));
-        }
+    const unitsEl = role(card, 'live-units');
+    if (unitsEl) {
+      const text = `${estUnits.toFixed(2)} `;
+      const rate = Number(s.rate_per_hour || 0);
+      const key = `${text}|${rate}`;
+      if (unitsEl.dataset.renderKey !== key) {
+        unitsEl.dataset.renderKey = key;
+        unitsEl.replaceChildren(text, el('small', '', rate > 0 ? `units · ${rate.toFixed(2)}/h` : 'units'));
       }
     }
 
-    const elMaxRt = card.querySelector('[data-role="live-max-runtime"]');
-    if (elMaxRt) {
-      const maxMin = Number(s.max_runtime_min || 0);
-      if (maxMin > 0 && s.status !== 'error') {
-        const remRt = Math.max(0, maxMin * 60 - elapsed);
-        const durText = fmtDuration(remRt);
-        elMaxRt.classList.remove('hidden');
-        if (elMaxRt.dataset.renderKey !== `max:${durText}`) {
-          elMaxRt.dataset.renderKey = `max:${durText}`;
-          elMaxRt.replaceChildren('Max runtime: ', el('strong', 'text-sky-300', durText));
-        }
+    const idleEl = role(card, 'live-idle');
+    const idleWrap = idleEl?.closest('.cm-stat');
+    if (idleEl) {
+      if (s.idle_timeout_min > 0) {
+        const idleSec = Math.max(0, now - (s.last_activity_at || now));
+        const rem = Math.max(0, s.idle_timeout_min * 60 - idleSec);
+        setIfChanged(idleEl, fmtDuration(rem));
+        idleEl.dataset.tone = rem < 120 ? 'warn' : '';
+        setHidden(idleWrap, false);
       } else {
-        elMaxRt.classList.add('hidden');
+        setHidden(idleWrap, true);
+      }
+    }
+
+    const maxEl = role(card, 'live-max-runtime');
+    const maxWrap = maxEl?.closest('.cm-stat');
+    if (maxEl) {
+      const maxMin = Number(s.max_runtime_min || 0);
+      if (maxMin > 0) {
+        setIfChanged(maxEl, fmtDuration(Math.max(0, maxMin * 60 - elapsed)));
+        setHidden(maxWrap, false);
+      } else {
+        setHidden(maxWrap, true);
       }
     }
   }
@@ -581,34 +484,36 @@ export function tickLiveTimers() {
 export function applyOverview(data) {
   state.latestOverview = data;
   const u = data.usage || {};
-  const balStr = u.balance != null ? Number(u.balance).toFixed(2) : '--';
-  const rateStr = u.usage_rate != null ? `${Number(u.usage_rate).toFixed(2)}/hr` : '--';
   const managed = data.managed_sessions || [];
   const unmanaged = data.unmanaged_sessions || [];
   const activeCount = managed.length + unmanaged.length;
 
-  setText('kpi-balance', balStr);
-  setText('nav-balance', balStr);
-  setText('kpi-rate', rateStr);
-  setText('nav-rate', rateStr);
-  setText('kpi-active', String(u.active_assignments ?? activeCount));
-  setText('kpi-history-units', Number(data.total_estimated_units_history ?? 0).toFixed(2));
-  if (u.updated_at) {
-    setText('kpi-sync-time', `Sync ${formatTimestamp(u.updated_at, 'time')}`);
-  }
+  if (u.balance != null) tweenText('nav-balance', u.balance, (v) => v.toFixed(2));
+  else setText('nav-balance', '--');
+  const rate = Number(u.usage_rate);
+  setText('nav-rate', Number.isFinite(rate) && rate > 0 ? `${rate.toFixed(2)}/h` : '');
 
-  const badge = document.getElementById('nav-active-badge');
-  if (badge) {
+  for (const id of ['nav-active-badge', 'tabbar-badge']) {
+    const badge = document.getElementById(id);
+    if (!badge) continue;
     if (activeCount > 0) {
-      badge.textContent = String(activeCount);
+      if (id === 'nav-active-badge') badge.textContent = String(activeCount);
       badge.classList.remove('hidden');
     } else {
       badge.classList.add('hidden');
     }
   }
 
+  updateSegThumb(document.getElementById('main-tabs'));
+
+  const left = fmtBalanceHours(u.balance, u.usage_rate);
+  const sub = activeCount > 0 ? (left ? `Saldo para cerca de ${left} neste ritmo` : '') : '';
+  setText('dash-sub', sub);
+  setText('quick-title', activeCount > 0 ? 'Iniciar outro ambiente' : 'Iniciar um ambiente');
+
   syncColabAuthBanner(data.colab_auth || null, u.error || null);
   reconcileSessions(managed, unmanaged);
+  markRunningPresets(managed);
   tickLiveTimers();
 }
 
@@ -622,9 +527,7 @@ export function connectSSE() {
   const es = new EventSource('/api/events');
   state.sseSource = es;
 
-  es.onopen = () => {
-    setSseState('connected', 'Ao vivo');
-  };
+  es.onopen = () => setSseState('connected', 'Ao vivo');
 
   es.onmessage = (ev) => {
     try {
@@ -643,11 +546,11 @@ export function connectSSE() {
       if (probe.status === 401) {
         es.close();
         if (state.sseSource === es) state.sseSource = null;
-        setSseState('unauthorized', '401 Auth');
+        setSseState('unauthorized', 'Sem acesso');
         state.authState.authenticated = false;
         updateAuthUI();
         if (!state.authPromptOpen) {
-          openAuthModal('Sessão expirada ou não autenticada (HTTP 401). Faça login novamente.');
+          openAuthModal('Sessão expirada ou não autenticada. Entre novamente.');
         }
       }
     } catch {
@@ -657,8 +560,8 @@ export function connectSSE() {
 }
 
 /** Fetch current overview once via HTTP. */
-export async function fetchOverview() {
-  const data = await api('/api/overview');
+export async function fetchOverview(refresh = false) {
+  const data = await api(refresh ? '/api/overview?refresh=true' : '/api/overview');
   applyOverview(data);
 }
 
@@ -666,7 +569,7 @@ export async function fetchOverview() {
 export function syncStartButtonsState(presetId) {
   const isStarting = state.pendingStarts.has(presetId);
   for (const btn of document.querySelectorAll('[data-action="start-preset"], [data-action="start-preset-and-dash"]')) {
-    if (btn.dataset.id === presetId) {
+    if (btn.dataset.id === presetId && !btn.dataset.running) {
       btn.disabled = isStarting;
       btn.textContent = isStarting ? 'Iniciando...' : 'Iniciar';
     }
@@ -692,22 +595,11 @@ export function syncStopButtonsState(sessionName) {
 
 /** Force a live Colab balance/runtime refresh via /api/overview?refresh=true. */
 export async function forceSyncColab() {
-  const btn = document.getElementById('btn-sync');
-  if (btn) {
-    btn.textContent = 'Sincronizando...';
-    btn.disabled = true;
-  }
   try {
-    const data = await api('/api/overview?refresh=true');
-    applyOverview(data);
-    showToast('Colab sincronizado.');
+    await fetchOverview(true);
+    showToast('Saldo atualizado.');
   } catch (e) {
     showToast(e.message, true);
-  } finally {
-    if (btn) {
-      btn.textContent = 'Sincronizar';
-      btn.disabled = false;
-    }
   }
 }
 
@@ -718,7 +610,7 @@ export async function startPreset(id) {
   syncStartButtonsState(id);
   try {
     await api(`/api/presets/${encodeURIComponent(id)}/start`, { method: 'POST' });
-    showToast(`Iniciando '${id}'... acompanhe o progresso ao vivo.`);
+    showToast('Iniciando o ambiente...');
   } catch (e) {
     showToast(e.message, true);
   } finally {
@@ -730,14 +622,18 @@ export async function startPreset(id) {
 /** Stop an active session after confirmation. */
 export async function stopSession(name) {
   if (!name || state.pendingStops.has(name)) return;
-  if (!window.confirm(`Encerrar a sessão '${name}'? A VM no Colab será desligada.`)) {
-    return;
-  }
+  const ok = await confirmDialog({
+    title: 'Encerrar sessão?',
+    message: 'A VM no Colab será desligada e o que estiver nela será perdido.',
+    confirmLabel: 'Encerrar',
+    danger: true,
+  });
+  if (!ok) return;
   state.pendingStops.add(name);
   syncStopButtonsState(name);
   try {
     await api(`/api/sessions/${encodeURIComponent(name)}/stop`, { method: 'POST' });
-    showToast(`Sessão '${name}' encerrada.`);
+    showToast('Sessão encerrada.');
     loadHistory().catch(() => {});
   } catch (e) {
     showToast(e.message, true);
@@ -754,7 +650,7 @@ export async function toggleKeepAlive(name, enabled) {
       method: 'POST',
       body: JSON.stringify({ enabled }),
     });
-    showToast(`Keep-alive ${enabled ? 'ativado' : 'desativado'}.`);
+    showToast(enabled ? 'A sessão será mantida ativa.' : 'Keep-alive desligado.');
   } catch (e) {
     showToast(e.message, true);
   }
@@ -768,7 +664,7 @@ export async function changeIdleTimeout(name, val) {
       method: 'POST',
       body: JSON.stringify({ minutes }),
     });
-    showToast(minutes === 0 ? 'Auto-stop desativado.' : `Auto-stop ajustado para ${minutes} min.`);
+    showToast(minutes === 0 ? 'Auto-stop desligado.' : `Desliga após ${minutes} min sem uso.`);
   } catch (e) {
     showToast(e.message, true);
   }
@@ -779,7 +675,7 @@ export async function touchSession(name) {
   if (!name) return;
   try {
     await api(`/api/sessions/${encodeURIComponent(name)}/touch`, { method: 'POST' });
-    showToast(`Timer de inatividade resetado para '${name}'.`);
+    showToast('Contador de inatividade zerado.');
   } catch (e) {
     showToast(e.message, true);
   }

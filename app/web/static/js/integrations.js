@@ -1,6 +1,53 @@
 // Integrations & API tab: dynamic preset selector and copyable code/command snippets.
 
-import { state, setText } from './state.js';
+import { state, setText, copyText, updateSegThumb } from './state.js';
+
+const DESCRIPTIONS = {
+  python: {
+    llm: 'Sobe o ambiente, conversa com o modelo pela API compatível com OpenAI e encerra a sessão no final.',
+    plain: 'Sobe o ambiente, espera ficar pronto e encerra a sessão no final.',
+  },
+  curl: {
+    llm: 'Sobe o ambiente, testa o modelo e encerra a sessão pelo terminal.',
+    plain: 'Sobe o ambiente, consulta o estado e encerra a sessão pelo terminal.',
+  },
+  env: {
+    llm: 'Aponte seus clientes e agentes para o túnel local.',
+    plain: 'Conecte ao terminal da VM por SSH ou WebSocket.',
+  },
+};
+
+let activeSnippet = 'python';
+let hasLlm = true;
+
+function applySnippetTab() {
+  for (const pane of document.querySelectorAll('[data-snippet-pane]')) {
+    pane.classList.toggle('hidden', pane.dataset.snippetPane !== activeSnippet);
+  }
+  const tabs = document.getElementById('snippet-tabs');
+  if (tabs) {
+    for (const btn of tabs.querySelectorAll('[data-snippet]')) {
+      btn.dataset.active = btn.dataset.snippet === activeSnippet ? 'true' : 'false';
+    }
+    updateSegThumb(tabs);
+  }
+  const kind = hasLlm ? 'llm' : 'plain';
+  setText('snippet-desc', DESCRIPTIONS[activeSnippet][kind]);
+  const envTab = document.querySelector('[data-snippet="env"]');
+  if (envTab) envTab.textContent = hasLlm ? 'Variáveis' : 'SSH';
+}
+
+/** Switch the visible snippet (python | curl | env). */
+export function setSnippetTab(name) {
+  activeSnippet = name;
+  applySnippetTab();
+}
+
+/** Copy the currently visible snippet. */
+export function copyActiveSnippet() {
+  const pane = document.getElementById(`snippet-${activeSnippet}`);
+  if (pane) copyText(pane.textContent || '', 'código');
+}
 
 /** Populate the preset selector dropdown and refresh rendered snippets. */
 export function populateIntegrationsPresetSelect() {
@@ -16,14 +63,14 @@ export function populateIntegrationsPresetSelect() {
   if (ids.length === 0) {
     const opt = document.createElement('option');
     opt.value = '';
-    opt.textContent = '(nenhum preset configurado)';
+    opt.textContent = '(nenhum ambiente configurado)';
     select.replaceChildren(opt);
   } else {
     select.replaceChildren(
       ...ids.map((id) => {
         const opt = document.createElement('option');
         opt.value = id;
-        opt.textContent = `${id} (${state.presetsCache[id].gpu})`;
+        opt.textContent = `${state.presetsCache[id].name || id} · ${state.presetsCache[id].gpu}`;
         return opt;
       })
     );
@@ -57,18 +104,6 @@ export function renderIntegrationSnippets() {
   const hasTunnelOllama = port > 0 && Boolean(model);
 
   if (hasTunnelOllama) {
-    setText('snippet-python-title', 'Python (OpenAI SDK + finally: stop)');
-    setText(
-      'snippet-python-desc',
-      'Sobe o preset com ?wait=true, roda inferência com with OpenAI(...) as client: e garante encerramento no finally.'
-    );
-    setText('snippet-env-title', 'Clientes OpenAI-compatible / Agentes (Variáveis de Ambiente)');
-    setText(
-      'snippet-env-desc',
-      'Aponta clientes e agentes locais para o túnel OpenAI-compatible/Ollama.'
-    );
-    setText('snippet-curl-title', 'curl (Start síncrono, Inferência e Stop)');
-    setText('snippet-curl-desc', 'Comandos diretos para shell scripts e healthchecks.');
 
     const pythonCode = `import os
 import httpx
@@ -136,21 +171,10 @@ curl -sS -X POST "${baseUrl}/api/sessions/${sessionName}/stop" \\
     setText('snippet-python', pythonCode);
     setText('snippet-env', envCode);
     setText('snippet-curl', curlCode);
+    hasLlm = true;
+    applySnippetTab();
     return;
   }
-
-  setText('snippet-python-title', 'Python (Controle de Sessão via API HTTP)');
-  setText(
-    'snippet-python-desc',
-    'Sobe o runtime com ?wait=true, verifica o estado da sessão e garante encerramento no finally.'
-  );
-  setText('snippet-env-title', 'Acesso Remoto (CLI SSH & WebSocket PTY)');
-  setText(
-    'snippet-env-desc',
-    'Comandos para conectar ao terminal interativo via google-colab-cli ou endpoint WebSocket PTY.'
-  );
-  setText('snippet-curl-title', 'curl (Start síncrono, Status e Stop)');
-  setText('snippet-curl-desc', 'Comandos diretos via API HTTP para iniciar, consultar e encerrar a sessão.');
 
   const pythonCode = `import os
 import httpx
@@ -208,4 +232,6 @@ curl -sS -X POST "${baseUrl}/api/sessions/${sessionName}/stop" \\
   setText('snippet-python', pythonCode);
   setText('snippet-env', envCode.trimEnd());
   setText('snippet-curl', curlCode);
+  hasLlm = false;
+  applySnippetTab();
 }

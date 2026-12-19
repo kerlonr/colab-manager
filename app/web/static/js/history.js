@@ -1,6 +1,6 @@
 // History tab loading, filtering, CSV export, and SQLite session history table rendering.
 
-import { state, el, fmtDuration, formatTimestamp } from './state.js';
+import { state, el, fmtDuration, formatTimestamp, setText } from './state.js';
 import { api, buildAuthUrl } from './api.js';
 
 function formatHistoryActor(it) {
@@ -42,15 +42,34 @@ export function getHistoryFilters() {
   };
 }
 
+const REASON_LABEL = {
+  manual: 'Encerrada por você',
+  idle_timeout: 'Inatividade',
+  max_runtime: 'Tempo máximo',
+  external: 'Fora do painel',
+  error: 'Erro',
+  running: 'Em execução',
+  stopped: 'Encerrada',
+};
+
+function renderHistorySummary(items) {
+  const total = state.latestOverview?.total_estimated_units_history;
+  setText('hist-total-units', total != null ? Number(total).toFixed(2) : '--');
+  setText('hist-count', String(items.length));
+  const seconds = items.reduce((acc, it) => acc + Number(it.duration_sec || 0), 0);
+  setText('hist-time', items.length ? fmtDuration(seconds) : '--');
+}
+
 /** Render session history rows into #history-body. */
 export function renderHistoryRows(items) {
   const body = document.getElementById('history-body');
   if (!body) return;
+  renderHistorySummary(items || []);
 
   if (!items || items.length === 0) {
     const tr = el('tr');
-    const td = el('td', 'px-4 py-6 text-slate-500 text-center', 'Nenhum histórico encontrado para os filtros selecionados.');
-    td.colSpan = 9;
+    const td = el('td', 'cm-empty-cell', 'Nenhuma sessão encontrada com esses filtros.');
+    td.colSpan = 6;
     tr.appendChild(td);
     body.replaceChildren(tr);
     return;
@@ -58,21 +77,17 @@ export function renderHistoryRows(items) {
 
   body.replaceChildren(
     ...items.map((it) => {
-      const tr = el('tr', 'hover:bg-slate-800/40');
+      const tr = el('tr');
+      const actor = formatHistoryActor(it);
+      if (actor !== '-') tr.title = `Por: ${actor}`;
+      const reason = it.stop_reason || it.status || '-';
       tr.append(
-        el('td', 'px-4 py-2.5 font-mono text-white', it.session_name),
-        el('td', 'px-4 py-2.5 font-mono', it.preset_id || '-'),
-        el('td', 'px-4 py-2.5', it.gpu || '-'),
-        el(
-          'td',
-          'px-4 py-2.5 text-slate-400 tabular-nums',
-          it.started_at ? formatTimestamp(it.started_at) : '-'
-        ),
-        el('td', 'px-4 py-2.5 tabular-nums', fmtDuration(it.duration_sec)),
-        el('td', 'px-4 py-2.5 tabular-nums', `${Number(it.rate_per_hour || 0).toFixed(2)}/hr`),
-        el('td', 'px-4 py-2.5 text-purple-300 font-medium tabular-nums', Number(it.estimated_units || 0).toFixed(3)),
-        el('td', 'px-4 py-2.5', it.stop_reason || it.status),
-        el('td', 'px-4 py-2.5 text-slate-300 font-mono', formatHistoryActor(it))
+        el('td', 'cm-strong', state.presetsCache[it.preset_id]?.name || it.preset_id || it.session_name),
+        el('td', '', it.gpu && it.gpu !== 'none' ? it.gpu : 'CPU'),
+        el('td', '', it.started_at ? formatTimestamp(it.started_at) : '-'),
+        el('td', 'cm-num', fmtDuration(it.duration_sec)),
+        el('td', 'cm-num cm-strong', Number(it.estimated_units || 0).toFixed(2)),
+        el('td', '', REASON_LABEL[reason] || reason)
       );
       return tr;
     })
