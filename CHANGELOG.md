@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/thalesgmartins/colab-manager/compare/v0.2.1...v0.3.0) (2026-12-19)
+
+
+### Features
+
+* complete v0.3.0 hardening, modular refactor, contextual UX, history filters/CSV, and mypy/coverage CI ([561f3c0](https://github.com/thalesgmartins/colab-manager/commit/561f3c0be7b2e207fdb2f557753444b6e2c0beb5))
+
 ## [0.2.1](https://github.com/thalesgmartins/colab-manager/compare/v0.2.0...v0.2.1) (2026-12-18)
 
 
