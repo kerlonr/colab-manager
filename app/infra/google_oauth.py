@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 from urllib.parse import urlencode
 
 import httpx
 
+logger = logging.getLogger(__name__)
+
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
-GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/userinfo"
+GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 
 
 class GoogleOAuthError(RuntimeError):
@@ -80,6 +83,11 @@ async def exchange_code_for_userinfo(
                 },
             )
             if token_resp.status_code != 200:
+                logger.warning(
+                    "Google OAuth token exchange failed: status=%s body=%s",
+                    token_resp.status_code,
+                    token_resp.text[:300],
+                )
                 raise GoogleOAuthError("Falha ao trocar código OAuth no Google.")
             token_data = token_resp.json()
             if not isinstance(token_data, dict):
@@ -93,11 +101,17 @@ async def exchange_code_for_userinfo(
                 headers={"Authorization": f"Bearer {access_token}"},
             )
             if user_resp.status_code != 200:
+                logger.warning(
+                    "Google OAuth userinfo failed: status=%s body=%s",
+                    user_resp.status_code,
+                    user_resp.text[:300],
+                )
                 raise GoogleOAuthError("Falha ao consultar perfil do usuário no Google.")
             user_info = user_resp.json()
             if not isinstance(user_info, dict):
                 raise GoogleOAuthError("Perfil OAuth inválido retornado pelo Google.")
     except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Google OAuth HTTP/JSON error: %s", exc)
         raise GoogleOAuthError(f"Erro de comunicação com Google OAuth2: {exc}") from exc
 
     return user_info

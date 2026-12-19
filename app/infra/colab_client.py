@@ -173,6 +173,7 @@ def build_bootstrap_script(
                 f'  echo "[bootstrap] Iniciando servidor Ollama (ctx={ctx})..."',
                 (
                     f"  OLLAMA_CONTEXT_LENGTH={ctx} OLLAMA_KEEP_ALIVE=-1 "
+                    "OLLAMA_ORIGINS='*' "
                     "setsid ollama serve >/tmp/ollama.log 2>&1 </dev/null &"
                 ),
                 "  for _ in $(seq 1 15); do",

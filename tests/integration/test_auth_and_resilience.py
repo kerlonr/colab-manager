@@ -157,7 +157,7 @@ def test_google_oauth_login_and_callback_flow(
     def _mock_handler(request: httpx.Request) -> httpx.Response:
         if str(request.url) == "https://oauth2.googleapis.com/token":
             return httpx.Response(200, json={"access_token": "tok-123"})
-        if str(request.url) == "https://openidconnect.googleapis.com/userinfo":
+        if str(request.url) == "https://openidconnect.googleapis.com/v1/userinfo":
             return httpx.Response(200, json={"email": mock_email, "email_verified": True})
         return httpx.Response(404)
 
@@ -258,7 +258,7 @@ def test_google_oauth_callback_invalid_json_returns_502_and_clears_cookie(
             if mode == "bad_token_json":
                 return httpx.Response(200, content=b"not-valid-json")
             return httpx.Response(200, json={"access_token": "tok-123"})
-        if str(request.url) == "https://openidconnect.googleapis.com/userinfo":
+        if str(request.url) == "https://openidconnect.googleapis.com/v1/userinfo":
             if mode == "bad_user_json":
                 return httpx.Response(200, content=b"{truncated")
             return httpx.Response(200, json=["unexpected-list"])
