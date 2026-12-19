@@ -16,20 +16,17 @@ VM Google Colab (GPU T4 / L4 / G4 / A100 / H100 / CPU)
 
 ## 1. Painel Web (`http://localhost:8090`)
 
-A interface web (`app/web/static/`) oferece 4 abas:
+Interface escura e direta (`app/web/static/`), sem build e sem dependência de CDN para estilo (só o `xterm.js` do terminal). Navegação por controle segmentado no desktop e barra inferior no celular. Respeita `prefers-reduced-motion`.
 
-* **Dashboard:**
-  * KPIs em tempo real (saldo de Compute Units, taxa `/hr`, sessões ativas, status de autenticação do Colab e gasto acumulado no histórico).
-  * Indicador SSE ao vivo (`#sse-pill`) com atualização granular sem flicker (preserva seleção, foco e scroll).
-  * **Stepper visual de 5 etapas** (`1. VM Colab` → `2. Bootstrap` → `3. Túnel` → `4. Healthcheck` → `5. Pronto`), destacando `failed_stage` em caso de falha.
-  * Controles por sessão: **Terminal Web (`xterm.js`)** (com `Ctrl+Shift+C`/`Ctrl+Shift+V`, atalhos rápidos `nvidia-smi`, `ollama ps`, `ollama list`, `tail -n 40 /tmp/ollama.log`, `df -h /content`, `clear`, e botões `Reconectar` / `Reconectar (--force)` no cabeçalho do modal do terminal), além de ajuste independente de auto-stop, toggle de keep-alive e encerramento no card da sessão.
-* **Presets:**
-  * Editor visual completo (GPUs `L4`, `T4`, `G4`, `A100`, `H100`, `none`, `local_port`/`remote_port`, `keep_alive_interval_min`, `max_runtime_min`, `ready_timeout_sec`, validação de slug).
-  * Editor YAML direto (`presets.yaml`) com validação inline (HTTP 400 em caso de erro) e atalho `Ctrl+S` para salvar.
-* **Histórico:**
-  * Tabela persistida em SQLite (`data/manager.db`) com duração, taxa `/hr`, unidades estimadas e motivo de encerramento.
-* **Integrações & API:**
-  * Seletor de preset com snippets prontos para **Python (`OpenAI` + `httpx`)**, **OpenCode / SDKs OpenAI-compatible** e **`curl`**, além da referência dos endpoints.
+* **Início:**
+  * Sessões em destaque. Cada sessão mostra o estado, **o endereço da API com um botão "Copiar"**, tempo ligada, consumo até agora e o auto-stop restante.
+  * Enquanto inicia, uma **barra de progresso em 4 etapas** (VM, preparo, túnel, modelo) mostra a etapa atual. Se falhar, aparece uma **dica em português** do que fazer, com "Tentar novamente".
+  * Ações principais à vista (**Abrir terminal**, **Encerrar**, com confirmação). Auto-stop, keep-alive e o registro técnico ficam em "Ajustes e registro".
+  * Abaixo, os ambientes para iniciar com **consumo estimado por hora** (média do seu histórico por GPU) e o saldo restante no ritmo atual no cabeçalho.
+* **Ambientes:** lista simples com Editar, Excluir e Iniciar. O formulário tem o essencial (nome, GPU, modelo) e uma seção **Avançado** recolhida; o identificador é gerado a partir do nome. O editor de YAML continua disponível (`Ctrl/⌘+S` para salvar).
+* **Histórico:** resumo (units totais, sessões listadas, tempo somado), filtros por ambiente, GPU e motivo, tabela e exportação em CSV.
+* **API:** um exemplo por vez (Python, curl ou variáveis de ambiente) com "Copiar", e a referência dos 24 endpoints recolhida.
+* **Terminal web (`xterm.js`):** atalhos rápidos (`nvidia-smi`, `ollama ps`, `ollama list`, log do Ollama, `df -h`, `clear`), reconectar, forçar nova conexão e maximizar.
 
 ---
 
