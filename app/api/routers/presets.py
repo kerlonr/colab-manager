@@ -38,9 +38,12 @@ async def api_presets(request: Request) -> dict[str, Any]:
     store = _get_store(request)
     presets = await asyncio.to_thread(store.load)
     raw_yaml = await asyncio.to_thread(store.load_raw)
+    repo = request.app.state.repo
+    rate_estimates = await asyncio.to_thread(repo.average_rate_by_gpu)
     return {
         "presets": {k: v.model_dump() for k, v in presets.items()},
         "raw_yaml": raw_yaml,
+        "rate_estimates": rate_estimates,
     }
 
 

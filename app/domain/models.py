@@ -12,6 +12,41 @@ from typing import Any
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
+_ERROR_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (
+        ("compute unit", "insufficient", "quota", "no gpu", "unavailable", "not available"),
+        "Sem GPU disponível ou sem saldo. Tente outra GPU, aguarde ou recarregue as Compute Units.",
+    ),
+    (
+        ("not authenticated", "login", "credentials", "token", "unauthorized", "invalid_grant"),
+        "Login do Colab ausente ou expirado. Rode `colab usage` no host e clique em Reverificar.",
+    ),
+    (
+        ("ssh", "permission denied", "connection refused", "proxy"),
+        "Falha na conexão SSH com a VM. Verifique a chave SSH e tente novamente.",
+    ),
+    (
+        ("timeout", "timed out"),
+        "A VM demorou demais para ficar pronta. Tente de novo ou aumente o tempo limite do preset.",
+    ),
+    (
+        ("ollama", "healthcheck", "pull"),
+        "O Ollama não respondeu. Confira o nome do modelo no preset e tente novamente.",
+    ),
+)
+
+
+def friendly_error_hint(message: str) -> str:
+    """Return a short, actionable pt-BR hint for a raw provisioning error message."""
+    low = (message or "").lower()
+    if not low:
+        return ""
+    for keywords, hint in _ERROR_HINTS:
+        if any(kw in low for kw in keywords):
+            return hint
+    return "Algo deu errado ao iniciar. Veja os detalhes e tente novamente."
+
+
 class SessionStatus(StrEnum):
     STARTING = "starting"
     RUNNING = "running"
@@ -245,6 +280,7 @@ class ManagedSession:
             "rate_per_hour": self.rate_per_hour,
             "estimated_units": est_units,
             "error_message": self.error_message,
+            "error_hint": friendly_error_hint(self.error_message) if self.error_message else "",
             "started_by": self.started_by,
             "tunnel_alive": self.tunnel_alive,
             "logs": list(self.logs),

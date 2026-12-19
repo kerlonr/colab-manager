@@ -250,6 +250,15 @@ class SQLiteRepository:
             rows = conn.execute(query, params).fetchall()
             return [dict(r) for r in rows]
 
+    def average_rate_by_gpu(self) -> dict[str, float]:
+        """Average observed ``rate_per_hour`` (units/h) per GPU from past sessions."""
+        with contextlib.closing(self._connect()) as conn, conn:
+            rows = conn.execute(
+                "SELECT gpu, AVG(rate_per_hour) FROM session_history "
+                "WHERE rate_per_hour > 0 AND gpu IS NOT NULL GROUP BY gpu"
+            ).fetchall()
+            return {str(r[0]): round(float(r[1]), 2) for r in rows}
+
     def get_total_estimated_units(self) -> float:
         with contextlib.closing(self._connect()) as conn, conn:
             row = conn.execute(
