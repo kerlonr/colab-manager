@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import os
@@ -303,6 +304,13 @@ except Exception as exc:
 """
 
 
+_READ_B64_CODE = """
+import base64
+with open({path!r}, "rb") as f:
+    print("CM_B64:" + base64.b64encode(f.read()).decode())
+"""
+
+
 class CliColabClient:
     """ColabClient backed by the `colab` CLI and OpenSSH."""
 
@@ -495,6 +503,15 @@ class CliColabClient:
         *,
         timeout: float = 600.0,
     ) -> tuple[int, str, str]:
+        if remote_path.lower().endswith(".py"):
+            # `colab download` converts .py files into Jupyter notebooks; read the bytes directly.
+            code = _READ_B64_CODE.format(path=remote_path)
+            rc, out, err = await self.exec_python(session_name, code, timeout=timeout)
+            for line in out.splitlines():
+                if line.startswith("CM_B64:"):
+                    Path(local_path).write_bytes(base64.b64decode(line.removeprefix("CM_B64:")))
+                    return 0, "ok", ""
+            return (rc or 1), out, err or "Falha ao ler o arquivo."
         return await self.runner.run(
             [
                 self.colab_bin,

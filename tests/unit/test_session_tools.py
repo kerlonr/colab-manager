@@ -133,3 +133,23 @@ def test_upload_empty_and_download_missing(client_and_service: Any) -> None:
         == 502
     )
     assert client.get("/api/sessions/starting/files").status_code == 409
+
+
+async def test_cli_client_reads_py_files_directly(tmp_path) -> None:
+    import base64
+
+    from app.infra.colab_client import CliColabClient
+
+    payload = b"print('oi')\n"
+    calls: list[list[str]] = []
+
+    class Runner:
+        async def run(self, cmd, *, stdin_text=None, timeout=0.0):  # type: ignore[no-untyped-def]
+            calls.append(cmd)
+            return 0, "CM_B64:" + base64.b64encode(payload).decode() + "\n", ""
+
+    client = CliColabClient(Runner())  # type: ignore[arg-type]
+    dest = tmp_path / "a.py"
+    rc, _, _ = await client.download_file("s", "/content/a.py", str(dest))
+    assert rc == 0 and dest.read_bytes() == payload
+    assert "download" not in calls[0]
