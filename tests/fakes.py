@@ -204,6 +204,7 @@ class FakeColabClient:
     fail_bootstrap: tuple[int, str] | None = None
     fail_tunnel_on_start: bool = False
     fail_exec: tuple[int, str] | None = None
+    remote_files: dict[str, dict[str, bytes]] = field(default_factory=dict)
     fail_list_sessions: str | None = None
     fail_stop: tuple[int, str] | None = None
     remove_remote_on_fail_stop: bool = False
@@ -335,6 +336,49 @@ class FakeColabClient:
         if self.fail_exec is not None:
             return self.fail_exec[0], "", self.fail_exec[1]
         return 0, "keepalive", ""
+
+    async def list_files(
+        self, session_name: str, remote_path: str, *, timeout: float = 30.0
+    ) -> list[dict[str, Any]]:
+        del timeout
+        base = remote_path.rstrip("/") or "/"
+        prefix = base if base.endswith("/") else base + "/"
+        out = []
+        for path, data in sorted(self.remote_files.get(session_name, {}).items()):
+            if path.startswith(prefix) and "/" not in path[len(prefix) :]:
+                out.append(
+                    {"name": path[len(prefix) :], "is_dir": False, "size": len(data), "mtime": 0.0}
+                )
+        return out
+
+    async def upload_file(
+        self,
+        session_name: str,
+        local_path: str,
+        remote_path: str,
+        *,
+        timeout: float = 600.0,
+    ) -> tuple[int, str, str]:
+        del timeout
+        with open(local_path, "rb") as fh:
+            self.remote_files.setdefault(session_name, {})[remote_path] = fh.read()
+        return 0, "ok", ""
+
+    async def download_file(
+        self,
+        session_name: str,
+        remote_path: str,
+        local_path: str,
+        *,
+        timeout: float = 600.0,
+    ) -> tuple[int, str, str]:
+        del timeout
+        data = self.remote_files.get(session_name, {}).get(remote_path)
+        if data is None:
+            return 1, "", "No such file"
+        with open(local_path, "wb") as fh:
+            fh.write(data)
+        return 0, "ok", ""
 
     async def run_bootstrap(
         self,
