@@ -45,6 +45,7 @@ import {
 } from './terminal.js';
 import { renderIntegrationSnippets, setSnippetTab, copyActiveSnippet } from './integrations.js';
 import { loadHistory, exportHistoryCsv } from './history.js';
+import { initDetail, refreshDetail, syncRoute } from './detail.js';
 
 let historyFilterTimer = null;
 
@@ -268,8 +269,11 @@ export async function init() {
 
   closeAuthModal();
   fetchOverview().catch(() => {});
-  loadPresets().catch(() => {});
+  loadPresets()
+    .then(() => refreshDetail())
+    .catch(() => {});
   connectSSE();
+  syncRoute();
 }
 
 hooks.onAuthSuccess = init;
@@ -322,6 +326,8 @@ function syncThumbs() {
 
 registerEventDelegation();
 setupAmbientMotion();
+initDetail();
+hooks.onOverview = refreshDetail;
 window.addEventListener('resize', syncThumbs);
 window.addEventListener('load', syncThumbs);
 document.fonts?.ready.then(syncThumbs);

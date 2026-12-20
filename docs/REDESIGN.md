@@ -137,3 +137,46 @@ principal por tela, vidro/blur só onde há sobreposição, curvas de animação
 - Tudo desligado com `prefers-reduced-motion`.
 - **Medição** (Chromium headless): 2 ms de CPU a cada 5 s em repouso e 14 ms com sessão rodando; 29/29 verificações de fluxo; sem rolagem horizontal de 320 a 1920 px.
 
+## Rodada 3: análise de necessidades e tela de detalhe
+
+A rodada anterior melhorou a aparência, mas o cartão só mostrava dados: não levava a lugar nenhum. Esta rodada parte do que o dono realmente perguntou durante o uso.
+
+### 1. Perguntas reais -> necessidade -> o que mudou
+| O que o usuário perguntou | Necessidade | Atrito antes | Agora |
+|---|---|---|---|
+| "como eu pego a API?" | achar o endereço e saber conectar do próprio PC | endereço só no cartão; nada explicava como usar de outra máquina | detalhe da sessão: endereço, código pronto (Python, curl, variáveis) e o comando `ssh -L` quando o painel não está na mesma máquina |
+| "o que consigo fazer com isso?" | entender para que serve a sessão | só havia números | seção "Usar" no topo, com o modelo e o código |
+| "como mando as coisas pra lá? tem algo no CLI pra testar?" | enviar arquivos e testar o modelo sem sair do painel | só terminal | "Testar o modelo" (pergunta e resposta) e "Arquivos" (listar, enviar, baixar) |
+| "tem que pagar?" | ver custo antes e durante | custo só no cartão ativo | custo estimado no detalhe do ambiente e consumo ao vivo no da sessão |
+| "consigo treinar a IA do Atlas aí?" | dados entrando, resultados saindo, trabalho longo | sem transferência de arquivos | upload/download até 512 MB por arquivo, e o terminal a um clique |
+| "quando clico num cartão quero abrir" | um nível de detalhe | clique não fazia nada | todo cartão (sessão, ambiente, linha do histórico) abre um painel lateral |
+
+### 2. Padrões de ferramentas parecidas (só o que foi verificado em documentação)
+- **RunPod:** o menu *Connect* de cada pod reúne terminal web, SSH, JupyterLab e VS Code; portas HTTP viram uma URL pelo proxy, e as TCP aparecem com IP e porta.
+- **Vast.ai:** o cartão da instância tem um botão principal (*Open*/*Connect*) que abre acesso ou um popup com o comando SSH pronto para copiar.
+- **Open WebUI:** a conexão com o Ollama é validada por `/api/version` e os modelos vêm de `/api/tags` (mesma ideia do "Ver modelos carregados").
+- **Termius:** SFTP em aba própria, regras de redirecionamento de porta salvas com o host e trechos de comando prontos.
+- Não confirmei, e por isso não cito como fato: playground embutido, abas de log e custo projetado em outras ferramentas. O que ficou aqui vem do uso do dono, não de cópia.
+
+Padrão comum aproveitado: lista + detalhe com link direto, um bloco "conectar" com código pronto por cliente, comando SSH copiável e arquivos ao lado do terminal.
+
+### 3. Como funciona
+- **Rotas na URL:** `#/s/<sessão>`, `#/p/<ambiente>`, `#/h/<id>`. Voltar fecha, recarregar restaura, o link pode ser salvo.
+- **Layout:** painel lateral no desktop; tela cheia no celular.
+- **Esc fecha só a camada de cima** (confirmação, terminal e janelas antes do painel), e o foco volta ao cartão que abriu.
+- **Ao vivo:** o painel acompanha cada atualização; se a sessão some, mostra "Sessão encerrada" com atalho para o histórico; em link direto aparece um esqueleto até chegar o primeiro dado.
+- **Cartão clicável sem roubar cliques:** o título é um link que cobre o cartão; botões, seletores e o endereço ficam acima dele.
+
+### 4. Backend novo (aditivo)
+- `POST /api/sessions/{nome}/chat-test`: uma pergunta ao modelo pelo túnel local (limite de 4000 caracteres e 512 tokens de resposta).
+- `GET /api/sessions/{nome}/files`, `POST .../files` e `GET .../files/download`: listar, enviar e baixar. O envio é lido em fluxo para um arquivo temporário (o contêiner tem 512 MB de RAM), o nome é sanitizado e o temporário é apagado ao final.
+- Sem dependência nova (`python-multipart` não existe no projeto, então o corpo vai cru).
+- Testes: 5 novos; suíte inteira em verde.
+
+### 5. Informação que voltou à tela
+Quem iniciou/encerrou a sessão e a taxa por hora, retiradas do cartão na rodada 1, agora aparecem no detalhe.
+
+### 6. Limites conhecidos
+- Terminal, OAuth do Google e arquivos num Colab real não foram testados aqui (só com o cliente simulado).
+- A lista de arquivos usa `colab exec` na sessão; se o Colab recusar, o painel mostra o erro.
+

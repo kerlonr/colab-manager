@@ -77,7 +77,8 @@ export function renderHistoryRows(items) {
 
   body.replaceChildren(
     ...items.map((it) => {
-      const tr = el('tr');
+      const tr = el('tr', 'cm-row-link');
+      if (it.id != null) tr.dataset.historyId = String(it.id);
       const actor = formatHistoryActor(it);
       if (actor !== '-') tr.title = `Por: ${actor}`;
       const reason = it.stop_reason || it.status || '-';

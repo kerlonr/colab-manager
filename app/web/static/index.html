@@ -383,6 +383,21 @@
     </div>
   </div>
 
+  <!-- Detail sheet -->
+  <div id="detail-root" class="cm-sheet-root hidden" aria-hidden="true">
+    <div class="cm-sheet-backdrop" data-action="close-detail"></div>
+    <aside class="cm-sheet" role="dialog" aria-modal="true" aria-labelledby="detail-title" tabindex="-1">
+      <header class="cm-sheet-head">
+        <button type="button" class="cm-btn cm-btn-ghost cm-btn-sm" data-action="close-detail" aria-label="Fechar detalhes">← Voltar</button>
+        <div class="cm-sheet-titles">
+          <h2 id="detail-title"></h2>
+          <span id="detail-sub"></span>
+        </div>
+      </header>
+      <div id="detail-body" class="cm-sheet-body"></div>
+    </aside>
+  </div>
+
   <!-- Terminal -->
   <div id="terminal-modal" class="cm-overlay cm-overlay-term hidden">
     <div id="terminal-box" class="terminal-box cm-term" role="dialog" aria-modal="true" aria-label="Terminal">

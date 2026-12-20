@@ -39,6 +39,7 @@ export const hooks = {
   onAuthSuccess: null,
   onLogoutCleanup: null,
   onColabAuthVerified: null,
+  onOverview: null,
 };
 
 /** Create a DOM element with optional className and textContent. */

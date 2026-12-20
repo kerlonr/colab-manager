@@ -79,7 +79,12 @@ function buildQuickPresetCard(id, p, index) {
 
   const head = el('div', 'cm-preset-head');
   const titleWrap = el('div');
-  titleWrap.append(el('h3', 'cm-preset-name', p.name));
+  const h = el('h3', 'cm-preset-name');
+  const link = el('a', 'cm-card-link', p.name);
+  link.href = `#/p/${encodeURIComponent(id)}`;
+  link.title = 'Abrir detalhes';
+  h.appendChild(link);
+  titleWrap.append(h);
   if (p.description) titleWrap.appendChild(el('p', 'cm-preset-desc', p.description));
   head.append(titleWrap, el('span', 'cm-gpu', gpuLabel(p)));
 
@@ -100,7 +105,9 @@ function buildManagePresetCard(id, p, index) {
 
   const main = el('div', 'cm-prow-main');
   const titleLine = el('div', 'cm-row');
-  titleLine.append(el('strong', '', p.name), el('span', 'cm-gpu', gpuLabel(p)));
+  const nameLink = el('a', 'cm-link cm-strong', p.name);
+  nameLink.href = `#/p/${encodeURIComponent(id)}`;
+  titleLine.append(nameLink, el('span', 'cm-gpu', gpuLabel(p)));
   const sub = [p.ollama_model, p.description].filter(Boolean).join(' · ');
   main.append(titleLine, el('span', '', sub || id));
 

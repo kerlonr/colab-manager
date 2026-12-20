@@ -2,6 +2,7 @@
 
 import {
   state,
+  hooks,
   STANDARD_IDLE_OPTIONS,
   BOOT_STAGES,
   el,
@@ -102,15 +103,19 @@ function createManagedCard(s) {
   // Title + state
   const top = el('div', 'cm-session-top');
   const titleCol = el('div', 'cm-session-title');
-  const name = el('h3', 'cm-session-name');
+  const heading = el('h3', 'cm-session-name');
+  const name = el('a', 'cm-card-link');
+  name.href = `#/s/${encodeURIComponent(s.session_name)}`;
   name.dataset.role = 'preset-name';
+  name.title = 'Abrir detalhes';
+  heading.appendChild(name);
   const meta = el('div', 'cm-meta');
   const stateEl = el('span', 'cm-state');
   stateEl.dataset.role = 'state-label';
   const gpu = el('span', 'cm-gpu');
   gpu.dataset.role = 'gpu-chip';
   meta.append(stateEl, gpu);
-  titleCol.append(name, meta);
+  titleCol.append(heading, meta);
   top.append(titleCol);
 
   // Endpoint (primary thing to use)
@@ -345,8 +350,11 @@ function createUnmanagedCard(r) {
 
   const top = el('div', 'cm-session-top');
   const col = el('div', 'cm-session-title');
-  const title = el('h3', 'cm-session-name');
+  const heading = el('h3', 'cm-session-name');
+  const title = el('a', 'cm-card-link');
   title.dataset.role = 'title';
+  title.href = `#/s/${encodeURIComponent(r.session_name)}`;
+  heading.appendChild(title);
   const meta = el('div', 'cm-meta');
   const st = el('span', 'cm-state');
   st.dataset.state = 'running';
@@ -354,7 +362,7 @@ function createUnmanagedCard(r) {
   const hw = el('span', 'cm-gpu');
   hw.dataset.role = 'hardware';
   meta.append(st, hw, el('span', '', 'Iniciada fora do painel'));
-  col.append(title, meta);
+  col.append(heading, meta);
   top.appendChild(col);
 
   const actions = el('div', 'cm-actions');
@@ -544,6 +552,7 @@ export function applyOverview(data) {
   reconcileSessions(managed, unmanaged);
   markRunningPresets(managed);
   tickLiveTimers();
+  hooks.onOverview?.();
 }
 
 /** Open the SSE stream /api/events for live overview snapshots. */
