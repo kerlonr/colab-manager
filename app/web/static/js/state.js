@@ -246,3 +246,18 @@ export function updateSegThumb(container) {
   thumb.style.width = `${active.offsetWidth}px`;
   thumb.style.transform = `translateX(${active.offsetLeft}px)`;
 }
+
+/** Briefly turn a button into a "done" state (used after copying). */
+export function flashButton(btn, text = '✓ Copiado', ms = 1400) {
+  if (!btn) return;
+  if (btn.dataset.flashing !== '1') btn.dataset.orig = btn.textContent;
+  btn.dataset.flashing = '1';
+  btn.textContent = text;
+  btn.classList.add('is-done');
+  clearTimeout(btn._flashTimer);
+  btn._flashTimer = setTimeout(() => {
+    btn.textContent = btn.dataset.orig || '';
+    btn.classList.remove('is-done');
+    delete btn.dataset.flashing;
+  }, ms);
+}

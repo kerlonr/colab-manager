@@ -123,3 +123,17 @@ principal por tela, vidro/blur só onde há sobreposição, curvas de animação
 - 28 verificações no navegador (Playwright): iniciar/parar com confirmação, copiar endereço, keep-alive, auto-stop, terminal abre/fecha, criar/editar/excluir ambiente, YAML inválido mostra erro, filtro e CSV do histórico, abas de código, teclado, `prefers-reduced-motion`, estado de erro com dica e "Tentar novamente".
 - Sem rolagem horizontal de 320 a 1920 px nas 4 abas.
 - Não testado: login Google OAuth e SSH real no terminal (dependem de credenciais e de uma VM de verdade).
+
+### Rodada 2: mais fluidez, animações leves
+- **Só `transform` e `opacity`** nas animações (auditado nos `@keyframes`), para rodar na GPU sem relayout.
+- Brilho que segue o cursor nos cartões de ambiente (só variáveis CSS, atualizadas por `requestAnimationFrame` enquanto o mouse está sobre o cartão).
+- Anel verde suave quando uma sessão fica pronta; ponto de "Em execução" com pulso em `transform`.
+- Blocos do cartão (endereço, métricas, progresso, erro) entram com deslize curto e escalonado.
+- Cartões saem com fade em vez de sumir de uma vez; esqueletos de carregamento antes do primeiro dado.
+- Troca de aba com direção (esquerda/direita conforme a ordem); indicador deslizante também na barra do celular.
+- Cabeçalho ganha contorno ao rolar; fundo com brilho estático e discreto (sem animação).
+- Botão copiar vira "✓ Copiado"; switch com mola curta.
+- Barra de progresso: brilho passou de `background-position` para `transform`.
+- Tudo desligado com `prefers-reduced-motion`.
+- **Medição** (Chromium headless): 2 ms de CPU a cada 5 s em repouso e 14 ms com sessão rodando; 29/29 verificações de fluxo; sem rolagem horizontal de 320 a 1920 px.
+

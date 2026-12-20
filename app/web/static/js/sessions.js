@@ -232,7 +232,13 @@ function updateManagedCard(card, s) {
   const isRunning = s.status === 'running';
   const isStarting = !isError && !isRunning;
 
-  if (card.dataset.status !== s.status) card.dataset.status = s.status;
+  if (card.dataset.status !== s.status) {
+    if (card.dataset.status === 'starting' && s.status === 'running') {
+      card.classList.add('just-ready');
+      setTimeout(() => card.classList.remove('just-ready'), 1300);
+    }
+    card.dataset.status = s.status;
+  }
   setIfChanged(role(card, 'preset-name'), s.preset_name || s.session_name);
 
   const stateEl = role(card, 'state-label');
@@ -380,6 +386,14 @@ function updateUnmanagedCard(card, r) {
   }
 }
 
+/** Fade a card out, then remove it. */
+function retireCard(card) {
+  if (card.dataset.leaving) return;
+  card.dataset.leaving = '1';
+  card.classList.add('cm-leaving');
+  setTimeout(() => card.remove(), 230);
+}
+
 function buildEmptyState() {
   const empty = el('div', 'cm-empty');
   empty.dataset.emptyState = 'true';
@@ -398,7 +412,17 @@ export function reconcileSessions(managed, unmanaged) {
   ];
 
   if (desired.length === 0) {
-    if (!container.querySelector('[data-empty-state="true"]')) container.replaceChildren(buildEmptyState());
+    if (!container.querySelector('[data-empty-state="true"]')) {
+      const leaving = Array.from(container.children).filter((c) => c.dataset.cardKey);
+      if (leaving.length === 0) {
+        container.replaceChildren(buildEmptyState());
+      } else {
+        leaving.forEach(retireCard);
+        const empty = buildEmptyState();
+        empty.style.animationDelay = '0.18s';
+        container.appendChild(empty);
+      }
+    }
     return;
   }
   container.querySelector('[data-empty-state="true"]')?.remove();
@@ -406,8 +430,10 @@ export function reconcileSessions(managed, unmanaged) {
   const desiredKeys = new Set(desired.map((e) => e.key));
   const existing = new Map();
   for (const child of Array.from(container.children)) {
+    if (child.dataset.leaving) continue;
     const key = child.dataset.cardKey;
-    if (!key || !desiredKeys.has(key)) child.remove();
+    if (!key) child.remove();
+    else if (!desiredKeys.has(key)) retireCard(child);
     else existing.set(key, child);
   }
 
@@ -417,7 +443,8 @@ export function reconcileSessions(managed, unmanaged) {
     else if (entry.type === 'managed') updateManagedCard(card, entry.data);
     else updateUnmanagedCard(card, entry.data);
 
-    const at = container.children[idx];
+    const live = Array.from(container.children).filter((c) => !c.dataset.leaving);
+    const at = live[idx];
     if (at !== card) container.insertBefore(card, at || null);
   });
 }

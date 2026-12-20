@@ -161,6 +161,8 @@ code { font-family: var(--mono); font-size: 0.92em; color: var(--text); }
 /* ---------- Layout ---------- */
 .cm-main { padding-top: 28px; padding-bottom: 56px; }
 .cm-view { animation: cm-view-in 0.38s var(--ease) both; }
+.cm-view[data-dir='fwd'] { animation-name: cm-view-in-fwd; }
+.cm-view[data-dir='back'] { animation-name: cm-view-in-back; }
 .cm-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .cm-section-head-gap { margin-top: 36px; }
 .cm-section-head h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
@@ -197,10 +199,14 @@ code { font-family: var(--mono); font-size: 0.92em; color: var(--text); }
 .cm-session-title { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .cm-session-name { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
 .cm-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text-2); font-size: 13px; }
-.cm-state { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; }
+.cm-state { position: relative; display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; }
 .cm-state::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
 .cm-state[data-state='running'] { color: var(--ok); }
-.cm-state[data-state='running']::before { background: var(--ok); box-shadow: 0 0 0 4px var(--ok-soft); animation: cm-breathe 2.6s ease-in-out infinite; }
+.cm-state[data-state='running']::before { background: var(--ok); }
+.cm-state[data-state='running']::after {
+  content: ''; position: absolute; left: 0; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%;
+  background: var(--ok); opacity: 0; animation: cm-ping 2.6s cubic-bezier(0, 0, 0.2, 1) infinite; pointer-events: none;
+}
 .cm-state[data-state='starting'] { color: var(--accent); }
 .cm-state[data-state='starting']::before { background: var(--accent); animation: cm-pulse 1.2s ease-in-out infinite; }
 .cm-state[data-state='error'] { color: var(--bad); }
@@ -225,10 +231,12 @@ code { font-family: var(--mono); font-size: 0.92em; color: var(--text); }
   transition: transform 0.6s var(--ease);
 }
 .cm-seg-step[data-state='done']::after { transform: scaleX(1); background: var(--ok); }
-.cm-seg-step[data-state='active']::after {
-  transform: scaleX(1); background: linear-gradient(90deg, var(--accent) 0 30%, #6bb6ff 50%, var(--accent) 70% 100%);
-  background-size: 200% 100%; animation: cm-shimmer 1.4s linear infinite;
+.cm-seg-step[data-state='active']::after { transform: scaleX(1); }
+.cm-seg-step::before {
+  content: ''; position: absolute; inset: 0; z-index: 1; opacity: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.5), transparent);
 }
+.cm-seg-step[data-state='active']::before { opacity: 1; animation: cm-skel 1.4s ease-in-out infinite; }
 .cm-seg-step[data-state='error']::after { transform: scaleX(1); background: var(--bad); }
 
 .cm-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 14px; }
@@ -270,7 +278,7 @@ code { font-family: var(--mono); font-size: 0.92em; color: var(--text); }
 }
 .cm-switch::after {
   content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45); transition: transform 0.24s var(--ease);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45); transition: transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 .cm-switch[aria-checked='true'] { background: var(--ok); }
 .cm-switch[aria-checked='true']::after { transform: translateX(16px); }
@@ -441,14 +449,72 @@ textarea.cm-code-input.cm-input, .cm-yaml textarea { width: 100%; }
 .cm-tab[data-active='true'] svg { transform: translateY(-1px) scale(1.06); }
 .cm-tab-dot { position: absolute; top: 9px; left: calc(50% + 8px); width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
 
+/* ---------- Ambient + polish ---------- */
+body.cm-body::before {
+  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(60% 38% at 50% -12%, rgba(10, 132, 255, 0.13), transparent 70%),
+    radial-gradient(40% 30% at 100% 0%, rgba(191, 90, 242, 0.05), transparent 70%);
+}
+.cm-header { transition: background-color 0.3s ease, border-color 0.3s ease; }
+.cm-header[data-scrolled='true'] { background: rgba(10, 10, 12, 0.88); border-bottom-color: var(--line-strong); }
+
+/* spotlight that follows the pointer (updated via CSS vars only) */
+.cm-preset { position: relative; overflow: hidden; isolation: isolate; }
+.cm-preset::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: 0; transition: opacity 0.3s ease;
+  background: radial-gradient(220px circle at var(--mx, 50%) var(--my, 0%), rgba(255, 255, 255, 0.07), transparent 70%);
+}
+.cm-preset:hover::before { opacity: 1; }
+.cm-btn-primary { position: relative; overflow: hidden; }
+.cm-btn-primary:hover:not(:disabled) { box-shadow: 0 6px 18px -6px rgba(10, 132, 255, 0.65); }
+
+/* reveal inside cards when blocks appear (display:none -> shown) */
+.cm-endpoint, .cm-stats, .cm-progress, .cm-error-box { animation: cm-rise 0.45s var(--ease) both; }
+.cm-stats .cm-stat { animation: cm-rise 0.5s var(--ease) both; }
+.cm-stats .cm-stat:nth-child(2) { animation-delay: 60ms; }
+.cm-stats .cm-stat:nth-child(3) { animation-delay: 120ms; }
+.cm-stats .cm-stat:nth-child(4) { animation-delay: 180ms; }
+
+/* session becomes ready: one soft ring */
+.cm-session.just-ready::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; border: 2px solid var(--ok); pointer-events: none;
+  animation: cm-ring 1.2s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.cm-session.cm-leaving, .cm-prow.cm-leaving { animation: cm-leave 0.22s ease both; pointer-events: none; }
+
+/* copy feedback */
+.cm-btn.is-done { background: var(--ok-soft) !important; color: var(--ok) !important; }
+
+/* skeletons (transform-only shimmer) */
+.cm-skel { position: relative; overflow: hidden; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--line); }
+.cm-skel::after {
+  content: ''; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.05), transparent); animation: cm-skel 1.5s ease-in-out infinite;
+}
+.cm-skel-card { height: 150px; border-radius: 20px; }
+.cm-skel-preset { height: 168px; }
+
+/* mobile tab bar: sliding top indicator */
+.cm-tabbar::before {
+  content: ''; position: absolute; top: -1px; left: 0; width: 25%; height: 2px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  transform: translateX(calc(var(--tab-i, 0) * 100%)); transition: transform 0.38s var(--ease);
+}
+
 /* ---------- Motion ---------- */
 @keyframes cm-view-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes cm-card-in { from { opacity: 0; transform: translateY(10px) scale(0.985); } to { opacity: 1; transform: none; } }
 @keyframes cm-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes cm-pop { from { opacity: 0; transform: translateY(14px) scale(0.97); } to { opacity: 1; transform: none; } }
 @keyframes cm-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-@keyframes cm-breathe { 0%, 100% { box-shadow: 0 0 0 4px var(--ok-soft); } 50% { box-shadow: 0 0 0 7px rgba(48, 209, 88, 0.04); } }
-@keyframes cm-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes cm-ping { 0% { transform: scale(1); opacity: 0.55; } 70%, 100% { transform: scale(2.8); opacity: 0; } }
+@keyframes cm-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes cm-ring { 0% { opacity: 0.9; transform: scale(1); } 100% { opacity: 0; transform: scale(1.025); } }
+@keyframes cm-leave { to { opacity: 0; transform: scale(0.97) translateY(-4px); } }
+@keyframes cm-skel { to { transform: translateX(100%); } }
+@keyframes cm-view-in-back { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
+@keyframes cm-view-in-fwd { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
 @keyframes cm-toast-in { from { opacity: 0; transform: translateY(14px) scale(0.96); } to { opacity: 1; transform: none; } }
 @keyframes cm-toast-out { to { opacity: 0; transform: translateY(8px) scale(0.97); } }
 

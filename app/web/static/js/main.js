@@ -1,6 +1,6 @@
 // Application entry point: tab navigation, global event delegation, lifecycle hooks, and boot.
 
-import { state, hooks, TABS, showToast, copyText, setSseState, updateSegThumb } from './state.js';
+import { state, hooks, TABS, showToast, copyText, setSseState, updateSegThumb, flashButton } from './state.js';
 import {
   fetchAuthStatus,
   openAuthModal,
@@ -52,14 +52,17 @@ let historyFilterTimer = null;
 export function switchTab(tab) {
   if (!TABS.includes(tab)) return;
   const changed = state.currentTab !== tab;
+  const dir = TABS.indexOf(tab) >= TABS.indexOf(state.currentTab) ? 'fwd' : 'back';
   state.currentTab = tab;
+  document.querySelector('.cm-tabbar')?.style.setProperty('--tab-i', String(TABS.indexOf(tab)));
   for (const name of TABS) {
     const panel = document.getElementById(`tab-${name}`);
     if (panel) {
       const wasHidden = panel.classList.contains('hidden');
       panel.classList.toggle('hidden', name !== tab);
       if (name === tab && (wasHidden || changed)) {
-        // Restart the entry animation.
+        // Restart the entry animation (direction follows tab order).
+        panel.dataset.dir = dir;
         panel.style.animation = 'none';
         void panel.offsetWidth;
         panel.style.animation = '';
@@ -173,12 +176,14 @@ function registerEventDelegation() {
         break;
       case 'copy-endpoint':
         copyText(target.dataset.endpoint || '', 'endereço da API');
+        flashButton(target);
         break;
       case 'snippet-tab':
         setSnippetTab(target.dataset.snippet);
         break;
       case 'copy-snippet':
         copyActiveSnippet();
+        flashButton(target);
         break;
       default:
         break;
@@ -276,12 +281,47 @@ hooks.onColabAuthVerified = () => {
   fetchOverview().catch(() => {});
 };
 
+function setupAmbientMotion() {
+  const header = document.querySelector('.cm-header');
+  let ticking = false;
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(() => {
+        header?.setAttribute('data-scrolled', window.scrollY > 4 ? 'true' : 'false');
+        ticking = false;
+      });
+    },
+    { passive: true }
+  );
+
+  // Spotlight on preset cards: only CSS variables change, and only while hovering.
+  let frame = 0;
+  document.addEventListener(
+    'pointermove',
+    (ev) => {
+      const card = ev.target.closest?.('.cm-preset');
+      if (!card || frame) return;
+      frame = requestAnimationFrame(() => {
+        const r = card.getBoundingClientRect();
+        card.style.setProperty('--mx', `${ev.clientX - r.left}px`);
+        card.style.setProperty('--my', `${ev.clientY - r.top}px`);
+        frame = 0;
+      });
+    },
+    { passive: true }
+  );
+}
+
 function syncThumbs() {
   updateSegThumb(document.getElementById('main-tabs'));
   updateSegThumb(document.getElementById('snippet-tabs'));
 }
 
 registerEventDelegation();
+setupAmbientMotion();
 window.addEventListener('resize', syncThumbs);
 window.addEventListener('load', syncThumbs);
 document.fonts?.ready.then(syncThumbs);
